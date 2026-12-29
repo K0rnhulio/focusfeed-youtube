@@ -9,7 +9,9 @@ import {
   getActiveProfile,
   clearCachedFeed,
   incrementBlockedCount,
-  sanitizeProfile
+  sanitizeProfile,
+  getChannelCountryCache,
+  mergeChannelCountryCache
 } from '../shared/storage.js';
 import { createBlankProfile } from '../shared/defaults.js';
 import { normalizeChannelRef } from '../shared/relevance.js';
@@ -66,6 +68,16 @@ async function handleMessage(msg) {
     case 'GET_STATE': {
       const state = await getState();
       return { state };
+    }
+
+    case 'GET_CHANNEL_COUNTRIES': {
+      const countries = await getChannelCountryCache();
+      return { countries };
+    }
+
+    case 'SAVE_CHANNEL_COUNTRIES': {
+      const countries = await mergeChannelCountryCache(msg.updates || {});
+      return { countries };
     }
 
     case 'GET_CACHED_FEED': {

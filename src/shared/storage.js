@@ -7,6 +7,8 @@ import { ext } from './ext-api.js';
 const STATE_KEY = 'focusfeed_state';
 const FEED_CACHE_PREFIX = 'focusfeed_feed_';
 const AI_CACHE_KEY = 'focusfeed_ai_cache';
+const CHANNEL_COUNTRY_CACHE_KEY = 'focusfeed_channel_countries';
+const COUNTRY_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 export async function getState() {
   const res = await ext.storage.local.get(STATE_KEY);
@@ -119,6 +121,37 @@ export async function setAiCache(cache) {
     return;
   }
   await ext.storage.local.set({ [AI_CACHE_KEY]: cache });
+}
+
+export async function getChannelCountryCache() {
+  const res = await ext.storage.local.get(CHANNEL_COUNTRY_CACHE_KEY);
+  const raw = res[CHANNEL_COUNTRY_CACHE_KEY] || {};
+  const now = Date.now();
+  const valid = {};
+  for (const [k, entry] of Object.entries(raw)) {
+    if (entry && typeof entry.country === 'string' && now - (entry.ts || 0) < COUNTRY_TTL_MS) {
+      valid[k] = entry;
+    }
+  }
+  return valid;
+}
+
+export async function mergeChannelCountryCache(updates) {
+  if (!updates || Object.keys(updates).length === 0) return {};
+  const current = await getChannelCountryCache();
+  const now = Date.now();
+  for (const [k, country] of Object.entries(updates)) {
+    current[k] = { country: country || 'UNKNOWN', ts: now };
+  }
+  const keys = Object.keys(current);
+  let toSave = current;
+  if (keys.length > 2000) {
+    const sorted = keys.sort((a, b) => (current[b].ts || 0) - (current[a].ts || 0));
+    toSave = {};
+    for (const k of sorted.slice(0, 1800)) toSave[k] = current[k];
+  }
+  await ext.storage.local.set({ [CHANNEL_COUNTRY_CACHE_KEY]: toSave });
+  return toSave;
 }
 
 export async function incrementBlockedCount(delta) {

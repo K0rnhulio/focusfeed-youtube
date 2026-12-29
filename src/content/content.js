@@ -35,7 +35,9 @@
   let state = null;
   let currentFeed = null;
   let isLoadingFeed = false;
+  let isCheckingCountries = false;
   let isRefiningAi = false;
+  let channelCountryCache = {};
   let loadGeneration = 0;
   let mountLock = null;
   let selectedTopic = 'ALL';
@@ -300,6 +302,101 @@
     };
   }
 
+  function getChannelPathKey(video) {
+    if (video?.channelUrl) {
+      try {
+        const u = new URL(video.channelUrl, 'https://www.youtube.com');
+        const p = u.pathname.replace(/\/+(videos|about|featured|shorts|streams)?\/?$/i, '');
+        if (p && p !== '/') return p.toLowerCase();
+      } catch {
+        // ignore
+      }
+    }
+    if (video?.channelId) {
+      return `/channel/${video.channelId}`.toLowerCase();
+    }
+    return '';
+  }
+
+  async function ensureChannelCountryCacheLoaded() {
+    if (Object.keys(channelCountryCache).length > 0) return;
+    const resp = await sendMsg({ type: 'GET_CHANNEL_COUNTRIES' });
+    if (resp?.ok && resp.countries) {
+      channelCountryCache = resp.countries;
+    }
+  }
+
+  function attachCachedCountries(videos) {
+    for (const v of videos) {
+      const key = getChannelPathKey(v);
+      if (key && channelCountryCache[key]?.country) {
+        v.channelCountry = channelCountryCache[key].country;
+      }
+    }
+  }
+
+  async function lookupChannelCountryInPage(channelPath) {
+    try {
+      const res = await fetchTimed(
+        `${channelPath}/about?hl=en`,
+        { method: 'GET', credentials: 'omit', cache: 'no-store' },
+        5500
+      );
+      if (!res.ok) return null;
+      const html = await res.text();
+      if (res.url && res.url.includes('consent.')) return null;
+      return parserMod.extractChannelCountryFromHtml(html) || 'UNKNOWN';
+    } catch {
+      return null;
+    }
+  }
+
+  async function resolveCountriesForVideos(videos) {
+    if (!parserMod?.extractChannelCountryFromHtml) return {};
+    await ensureChannelCountryCacheLoaded();
+
+    const toFetch = new Map();
+    for (const v of videos) {
+      const key = getChannelPathKey(v);
+      if (!key) continue;
+      if (channelCountryCache[key]?.country) {
+        v.channelCountry = channelCountryCache[key].country;
+      } else if (!toFetch.has(key)) {
+        // Preserve original case path for YouTube URL
+        let origPath = '';
+        if (v.channelUrl) {
+          try {
+            origPath = new URL(v.channelUrl, 'https://www.youtube.com').pathname.replace(
+              /\/+(videos|about|featured|shorts|streams)?\/?$/i,
+              ''
+            );
+          } catch {}
+        }
+        if (!origPath && v.channelId) origPath = `/channel/${v.channelId}`;
+        if (origPath) toFetch.set(key, origPath);
+      }
+    }
+
+    if (toFetch.size === 0) return {};
+
+    const entries = [...toFetch.entries()];
+    const updates = {};
+    await runPool(entries, 6, async ([key, origPath]) => {
+      const country = await lookupChannelCountryInPage(origPath);
+      if (country) {
+        updates[key] = country;
+        channelCountryCache[key] = { country, ts: Date.now() };
+      }
+    });
+
+    if (Object.keys(updates).length > 0) {
+      await sendMsg({ type: 'SAVE_CHANNEL_COUNTRIES', updates });
+    }
+
+    attachCachedCountries(videos);
+    return updates;
+  }
+
   async function fetchFeedCandidatesInPage(profile) {
     const queries = relevanceMod.buildSearchQueriesForProfile(profile);
     const pinned = (profile.pinnedChannels || []).slice(0, 8);
@@ -330,11 +427,15 @@
     if (!profile) return;
     const gen = ++loadGeneration;
     isLoadingFeed = true;
+    isCheckingCountries = false;
     isRefiningAi = false;
     if (forceRefresh) {
       currentFeed = null;
     }
     renderHomeFeed();
+
+    await ensureChannelCountryCacheLoaded();
+    if (gen !== loadGeneration) return;
 
     // Step 1: Try instant valid cache unless forced refresh
     if (!forceRefresh) {
@@ -348,6 +449,13 @@
         isLoadingFeed = false;
         currentFeed = cacheResp.feed;
         if (cacheResp.state) state = cacheResp.state;
+        // Also strip any newly discovered India-located channels from cached feed
+        if (profile.excludeIndianContent !== false && relevanceMod?.isExcludedChannelCountry) {
+          attachCachedCountries(currentFeed.videos);
+          currentFeed.videos = currentFeed.videos.filter(
+            (v) => !relevanceMod.isExcludedChannelCountry(v.channelCountry, profile)
+          );
+        }
         if (getPageType() === 'home') renderHomeFeed();
         if (getPageType() === 'watch') updateWatchSidebar();
         return;
@@ -365,6 +473,8 @@
       } else {
         const { candidates, fetchErrors } = await fetchFeedCandidatesInPage(profile);
         if (gen !== loadGeneration) return;
+        // Attach already-cached official channel countries BEFORE curation so known India channels are dropped immediately
+        attachCachedCountries(candidates);
         // Stage 1: Instant Smart Hybrid render (~15ms, never waits on slow LLM!)
         resp = await sendMsg({
           type: 'CURATE_FEED',
@@ -395,18 +505,54 @@
       };
     }
 
-    // Render Stage 1 feed immediately so user sees videos in ~1-2 seconds!
-    const shouldRefineAi =
-      !!state?.ai?.enabled && Array.isArray(currentFeed?.videos) && currentFeed.videos.length > 0 && !currentFeed.usedAi;
+    const needsCountryCheck =
+      profile.excludeIndianContent !== false &&
+      Array.isArray(currentFeed?.videos) &&
+      currentFeed.videos.some((v) => {
+        const key = getChannelPathKey(v);
+        return key && !channelCountryCache[key]?.country;
+      });
 
-    if (shouldRefineAi) {
-      isRefiningAi = true;
+    if (needsCountryCheck) {
+      isCheckingCountries = true;
     }
+
+    // Render Stage 1 feed immediately so user sees videos in ~1-2 seconds!
     if (getPageType() === 'home') renderHomeFeed();
     if (getPageType() === 'watch') updateWatchSidebar();
 
-    // Stage 2: Background Vertex AI / LLM refinement (non-blocking — never hides existing feed!)
+    // Stage 2A: Verify official YouTube /about channel country for uncached channels & remove India-located channels
+    if (needsCountryCheck && currentFeed?.videos?.length > 0) {
+      await resolveCountriesForVideos(currentFeed.videos);
+      if (gen !== loadGeneration) return;
+      isCheckingCountries = false;
+
+      if (relevanceMod?.isExcludedChannelCountry) {
+        const before = currentFeed.videos.length;
+        currentFeed.videos = currentFeed.videos.filter(
+          (v) => !relevanceMod.isExcludedChannelCountry(v.channelCountry, profile)
+        );
+        const removed = before - currentFeed.videos.length;
+        if (removed > 0) {
+          currentFeed.filteredOut = (currentFeed.filteredOut || 0) + removed;
+        }
+      }
+
+      if (getPageType() === 'home') renderHomeFeed();
+      if (getPageType() === 'watch') updateWatchSidebar();
+    }
+
+    // Stage 2B: Background Vertex AI / LLM refinement (runs after country check so AI doesn't waste tokens on India channels)
+    const shouldRefineAi =
+      !!state?.ai?.enabled &&
+      Array.isArray(currentFeed?.videos) &&
+      currentFeed.videos.length > 0 &&
+      !currentFeed.usedAi;
+
     if (shouldRefineAi) {
+      isRefiningAi = true;
+      if (getPageType() === 'home') renderHomeFeed();
+
       const aiResp = await sendMsg({
         type: 'REFINE_FEED_AI',
         profileId: profile.id,
@@ -606,7 +752,9 @@
         : ''
     ].join('');
 
-    const modeBadge = isRefiningAi
+    const modeBadge = isCheckingCountries
+      ? '🌍 Checking channel countries...'
+      : isRefiningAi
       ? `✨ Refining with ${esc(state.ai?.model || 'AI')}...`
       : currentFeed?.usedAi
       ? `✨ AI Curated (${esc(state.ai?.model || 'AI')})`
@@ -997,11 +1145,17 @@
     const idMatch = href.match(/(?:v=|\/shorts\/)([a-zA-Z0-9_-]{6,})/);
     const videoId = idMatch ? idMatch[1] : `${title.slice(0, 24)}:${channelName}`;
 
+    const channelLinkEl = el.querySelector('a[href^="/@"], a[href^="/channel/"]');
+    const channelUrl = channelLinkEl ? `https://www.youtube.com${channelLinkEl.getAttribute('href')}` : '';
+    const key = channelUrl ? getChannelPathKey({ channelUrl }) : '';
+    const channelCountry = key ? channelCountryCache[key]?.country || '' : '';
+
     return {
       videoId,
       title,
       channelName,
-      channelUrl: '',
+      channelUrl,
+      channelCountry,
       snippet: '',
       isShort
     };

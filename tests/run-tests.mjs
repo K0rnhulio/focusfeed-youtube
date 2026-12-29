@@ -11,6 +11,7 @@ import { buildVertexEndpoint, createServiceAccountJwt } from '../src/background/
 import {
   extractYtInitialData,
   extractVideosFromInitialData,
+  extractChannelCountryFromHtml,
   parseDurationToSeconds,
   parseAgeInDays,
   parseViewCount,
@@ -19,7 +20,8 @@ import {
 import {
   buildProfileVocabulary,
   buildSearchQueriesForProfile,
-  scoreVideoAgainstProfile
+  scoreVideoAgainstProfile,
+  isExcludedChannelCountry
 } from '../src/shared/relevance.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -427,6 +429,44 @@ await test('Indian, Hinglish, and Indic-script videos are strictly excluded when
   );
   assert.equal(western.allowed, true);
   assert.ok(western.score >= 70);
+
+  // Official YouTube channel country check (India / Indien blocked even on 100% English title!)
+  assert.equal(isExcludedChannelCountry('India', profile), true);
+  assert.equal(isExcludedChannelCountry('Indien', profile), true);
+  assert.equal(isExcludedChannelCountry('United States', profile), false);
+  assert.equal(isExcludedChannelCountry('United Kingdom', profile), false);
+
+  const hiddenIndiaChannel = scoreVideoAgainstProfile(
+    {
+      videoId: 'in_country_1',
+      title: 'How To Scale DTC Meta Ads Creative Testing in 2026',
+      channelName: 'GrainLeap',
+      channelCountry: 'India',
+      durationSec: 1200,
+      isShort: false
+    },
+    profile,
+    vocab
+  );
+  assert.equal(hiddenIndiaChannel.allowed, false);
+  assert.match(hiddenIndiaChannel.blockReason, /India/i);
+});
+
+await test('Live channel country check detects official YouTube /about country (India vs UK/US)', async () => {
+  const headers = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+    'Accept-Language': 'en-US,en;q=0.9'
+  };
+  const [inRes, ukRes] = await Promise.all([
+    fetch('https://www.youtube.com/@GrainLeap/about?hl=en', { headers }),
+    fetch('https://www.youtube.com/@MagnetMonster/about?hl=en', { headers })
+  ]);
+  const inCountry = extractChannelCountryFromHtml(await inRes.text());
+  const ukCountry = extractChannelCountryFromHtml(await ukRes.text());
+  assert.equal(inCountry, 'India');
+  assert.equal(ukCountry, 'United Kingdom');
+  assert.equal(isExcludedChannelCountry(inCountry, PROFILE_TEMPLATES[0]), true);
+  assert.equal(isExcludedChannelCountry(ukCountry, PROFILE_TEMPLATES[0]), false);
 });
 
 // 4. Live YouTube smoke test (verifies both search videoRenderer & channel lockupViewModel)

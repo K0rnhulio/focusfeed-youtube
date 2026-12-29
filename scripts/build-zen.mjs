@@ -39,13 +39,13 @@ copyDir(path.join(rootDir, 'src'), path.join(zenDir, 'src'));
 //    (avoids Gecko content-script dynamic ESM import issues)
 const relevanceSrc = fs.readFileSync(path.join(rootDir, 'src', 'shared', 'relevance.js'), 'utf8');
 const strippedRelevance = relevanceSrc.replace(/^export\s+(?=(?:function|const|let|var)\s)/gm, '');
-const relevanceGlobal = `// Auto-generated from src/shared/relevance.js for Zen Browser / Firefox content script compatibility\n(function () {\n${strippedRelevance}\n\nglobalThis.__FOCUSFEED_RELEVANCE__ = {\n  normalizeText,\n  tokenize,\n  normalizeChannelRef,\n  isChannelMatch,\n  isIndianOrHinglishVideo,\n  hasNonLatinScript,\n  buildProfileVocabulary,\n  scoreVideoAgainstProfile,\n  buildSearchQueriesForProfile\n};\n})();\n`;
+const relevanceGlobal = `// Auto-generated from src/shared/relevance.js for Zen Browser / Firefox content script compatibility\n(function () {\n${strippedRelevance}\n\nglobalThis.__FOCUSFEED_RELEVANCE__ = {\n  normalizeText,\n  tokenize,\n  normalizeChannelRef,\n  isChannelMatch,\n  isIndianOrHinglishVideo,\n  hasNonLatinScript,\n  isExcludedChannelCountry,\n  buildProfileVocabulary,\n  scoreVideoAgainstProfile,\n  buildSearchQueriesForProfile\n};\n})();\n`;
 
 fs.writeFileSync(path.join(zenDir, 'src', 'shared', 'relevance-global.js'), relevanceGlobal, 'utf8');
 
 const parserSrc = fs.readFileSync(path.join(rootDir, 'src', 'shared', 'youtube-parser.js'), 'utf8');
 const strippedParser = parserSrc.replace(/^export\s+(?=(?:function|const|let|var)\s)/gm, '');
-const parserGlobal = `// Auto-generated from src/shared/youtube-parser.js for Zen Browser / Firefox content script compatibility\n(function () {\n${strippedParser}\n\nglobalThis.__FOCUSFEED_PARSER__ = {\n  extractYtInitialData,\n  parseDurationToSeconds,\n  parseAgeInDays,\n  parseViewCount,\n  extractVideosFromInitialData,\n  parseYouTubeHtml\n};\n})();\n`;
+const parserGlobal = `// Auto-generated from src/shared/youtube-parser.js for Zen Browser / Firefox content script compatibility\n(function () {\n${strippedParser}\n\nglobalThis.__FOCUSFEED_PARSER__ = {\n  extractYtInitialData,\n  parseDurationToSeconds,\n  parseAgeInDays,\n  parseViewCount,\n  extractVideosFromInitialData,\n  parseYouTubeHtml,\n  extractChannelCountryFromHtml\n};\n})();\n`;
 
 fs.writeFileSync(path.join(zenDir, 'src', 'shared', 'youtube-parser-global.js'), parserGlobal, 'utf8');
 

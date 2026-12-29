@@ -180,6 +180,11 @@ function normalizeVideoRenderer(vr, fallbackChannel = null) {
     fallbackChannel?.url ||
     '';
 
+  const channelId =
+    ownerRun?.navigationEndpoint?.browseEndpoint?.browseId ||
+    fallbackChannel?.channelId ||
+    '';
+
   const channelAvatar =
     vr.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails?.[0]?.url ||
     fallbackChannel?.avatar ||
@@ -207,6 +212,7 @@ function normalizeVideoRenderer(vr, fallbackChannel = null) {
     url: `https://www.youtube.com/watch?v=${videoId}`,
     title,
     channelName: channelName.trim(),
+    channelId,
     channelUrl: channelUrl.startsWith('http')
       ? channelUrl
       : channelUrl
@@ -382,4 +388,29 @@ export function parseYouTubeHtml(html, fallbackChannel = null) {
     : null;
   const videos = extractVideosFromInitialData(data, fallbackChannel || channel);
   return { channel, videos };
+}
+
+/**
+ * Extracts a YouTube channel's official Country / Location from its `/about?hl=en` HTML.
+ * Returns e.g. "India", "United States", "United Kingdom", or null if unset.
+ */
+export function extractChannelCountryFromHtml(html) {
+  if (!html || typeof html !== 'string') return null;
+
+  // Prefer structured aboutChannelViewModel / channelAboutFullMetadataRenderer proximity
+  const aboutIdx = html.indexOf('aboutChannelViewModel');
+  const slice = aboutIdx !== -1 ? html.slice(aboutIdx, aboutIdx + 4000) : html;
+
+  const m1 = slice.match(/"country"\s*:\s*"([^"\\]{2,60})"/);
+  if (m1?.[1]) return m1[1].trim();
+
+  const m2 = slice.match(/"country"\s*:\s*\{\s*"simpleText"\s*:\s*"([^"\\]{2,60})"/);
+  if (m2?.[1]) return m2[1].trim();
+
+  // Fallback across whole HTML if aboutChannelViewModel wasn't present
+  if (aboutIdx !== -1) {
+    const f1 = html.match(/"country"\s*:\s*"([^"\\]{2,60})"/);
+    if (f1?.[1]) return f1[1].trim();
+  }
+  return null;
 }

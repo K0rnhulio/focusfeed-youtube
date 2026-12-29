@@ -269,6 +269,18 @@ export function hasNonLatinScript(video) {
   return NON_LATIN_SCRIPT_RE.test(raw);
 }
 
+const INDIA_COUNTRY_NAMES = new Set(['india', 'indien', 'inde', 'indie', 'bharat', 'in']);
+
+/**
+ * Checks whether a channel's official YouTube country is excluded by the profile.
+ */
+export function isExcludedChannelCountry(country, profile) {
+  if (!country || !profile || profile.excludeIndianContent === false) return false;
+  const norm = normalizeText(country);
+  if (!norm || norm === 'unknown') return false;
+  return INDIA_COUNTRY_NAMES.has(norm);
+}
+
 /**
  * Scores a single video against a Focus Profile.
  * Returns { allowed, score (0-100), matchedTopics, isPinnedChannel, blockReason }.
@@ -294,7 +306,18 @@ export function scoreVideoAgainstProfile(video, profile, vocab = null) {
     return { allowed: false, score: 0, matchedTopics: [], isPinnedChannel: false, blockReason: 'Non-English script' };
   }
 
-  // 1c. Hard block: Indian / Hinglish / India-market content (when enabled)
+  // 1c. Hard block: Channel located in India (official YouTube /about country)
+  if (video.channelCountry && isExcludedChannelCountry(video.channelCountry, profile)) {
+    return {
+      allowed: false,
+      score: 0,
+      matchedTopics: [],
+      isPinnedChannel: false,
+      blockReason: `Channel located in ${video.channelCountry}`
+    };
+  }
+
+  // 1d. Hard block: Indian / Hinglish / India-market content (when enabled)
   if (profile.excludeIndianContent !== false) {
     const indianCheck = isIndianOrHinglishVideo(video);
     if (indianCheck.matched) {
