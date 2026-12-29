@@ -31,6 +31,12 @@ export async function getState() {
   if (!state.profiles.some((p) => p.id === state.activeProfileId)) {
     state.activeProfileId = state.profiles[0].id;
   }
+  // Backfill region/language defaults for profiles saved before v1.1.1
+  for (const p of state.profiles) {
+    if (!p.searchRegion) p.searchRegion = 'US';
+    if (p.englishOnly === undefined) p.englishOnly = true;
+    if (p.excludeIndianContent === undefined) p.excludeIndianContent = true;
+  }
   return state;
 }
 
@@ -60,6 +66,9 @@ export function computeProfileSignature(profile, aiConfig) {
     blockedChannels: profile.blockedChannels || [],
     strictness: profile.strictness,
     freshness: profile.freshness,
+    searchRegion: profile.searchRegion || 'US',
+    englishOnly: profile.englishOnly !== false,
+    excludeIndianContent: profile.excludeIndianContent !== false,
     minDurationSec: profile.minDurationSec,
     maxDurationSec: profile.maxDurationSec,
     hideShorts: profile.hideShorts,

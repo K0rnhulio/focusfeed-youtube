@@ -44,11 +44,12 @@ async function fetchYouTubePage(url) {
   return res.text();
 }
 
-async function fetchSearchTopic(queryObj, freshness) {
+async function fetchSearchTopic(queryObj, freshness, searchRegion = 'US') {
   const sp = FRESHNESS_SP[freshness] || FRESHNESS_SP.any;
+  const glParam = searchRegion && searchRegion !== 'ANY' ? `&gl=${encodeURIComponent(searchRegion)}&hl=en` : '&hl=en';
   const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(
     queryObj.query
-  )}&sp=${sp}`;
+  )}&sp=${sp}${glParam}`;
   try {
     const html = await fetchYouTubePage(url);
     const { videos } = parseYouTubeHtml(html);
@@ -197,8 +198,9 @@ export async function getOrGenerateFeed(profile, aiConfig, { forceRefresh = fals
   }
 
   // Fetch topics + pinned channels concurrently
+  const region = profile.searchRegion || 'US';
   const tasks = [
-    ...queries.map((q) => fetchSearchTopic(q, profile.freshness || 'year')),
+    ...queries.map((q) => fetchSearchTopic(q, profile.freshness || 'year', region)),
     ...pinnedChannels.map((ch) => fetchPinnedChannel(ch))
   ];
 

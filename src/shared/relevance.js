@@ -169,6 +169,103 @@ function containsWholePhrase(haystack, phrase) {
 }
 
 /**
+ * Indic / South Asian Unicode script ranges (Devanagari, Bengali, Gurmukhi,
+ * Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala, Urdu/Arabic).
+ */
+const INDIC_SCRIPT_RE = /[\u0900-\u0DFF\u0600-\u06FF]/;
+
+/**
+ * Broad non-Latin script detector for English-only mode (CJK, Cyrillic, Arabic, Indic, Thai, Hangul).
+ */
+const NON_LATIN_SCRIPT_RE = /[\u0400-\u04FF\u0600-\u06FF\u0900-\u0DFF\u0E00-\u0E7F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/;
+
+/**
+ * High-precision India-market & Hinglish indicators (single match is decisive).
+ */
+const INDIAN_STRONG_PHRASES = [
+  'india', 'indian', 'indias', 'bharat', 'desi',
+  'hindi', 'hinglish', 'tamil', 'telugu', 'kannada', 'malayalam', 'marathi', 'gujarati', 'bengali', 'punjabi', 'urdu',
+  'shark tank india', 'make in india', 'digital india', 'startup india',
+  'lakh', 'lakhs', 'crore', 'crores', 'rupee', 'rupees', 'inr',
+  'delhi', 'new delhi', 'mumbai', 'bangalore', 'bengaluru', 'hyderabad', 'pune', 'chennai', 'kolkata',
+  'noida', 'gurgaon', 'gurugram', 'jaipur', 'ahmedabad', 'surat', 'indore', 'lucknow', 'chandigarh',
+  'flipkart', 'meesho', 'myntra', 'nykaa', 'zepto', 'blinkit', 'zomato', 'swiggy', 'razorpay', 'paytm',
+  'mamaearth', 'lenskart', 'jiomart', 'indiamart', 'ajio', 'snapdeal', 'phonepe', 'shiprocket', 'delhivery',
+  'upi', 'msme', 'gst', 'kirana', 'dhandha', 'vyapar', 'rozgar', 'naukri',
+  'kaise', 'kamaye', 'kamayen', 'kamai', 'paisa', 'paise', 'sikhe', 'seekhe', 'seekho', 'sikho',
+  'banaye', 'banayen', 'shuru', 'karein', 'karna', 'bechne', 'becho', 'bechna', 'grahak', 'dukaan',
+  'samjhe', 'jaaniye', 'janiye', 'dekhiye', 'bataya', 'bataiye', 'kya hai', 'kese', 'kyu', 'kyon',
+  'hindi me', 'hindi mein', 'in hindi', 'aasan', 'tarika', 'tareeka', 'jankari', 'jaankari',
+  'wscube', 'wscubetech', 'apna college', 'codewithharry', 'think school', 'ankur warikoo',
+  'vivek bindra', 'sandeep maheshwari', 'raj shamani', 'ranveer allahbadia', 'beerbiceps',
+  'pushkar raj thakur', 'sonu sharma', 'harshvardhan jain', 'abhishek kar', 'pranjal kamra',
+  'labour law advisor', 'finology', 'asset yogi', 'dr vivek bindra', 'nitish rajput',
+  'akash deep', 'umar tazkeer', 'digital prateek', 'sorav jain', 'siddharth rajsekar',
+  'ishaan sharma', 'ishan sharma', 'varun mayya', 'tanay pratap', 'harkirat', 'striver',
+  'sahil khanna', 'him eesh madaan', 'himeesh madaan', 'booming bulls', 'ghaziabad'
+];
+
+/**
+ * Secondary Hinglish tokens — require >= 2 hits together to avoid any English false positives.
+ */
+const HINGLISH_SECONDARY_WORDS = [
+  'kare', 'karo', 'kya', 'hai', 'hain', 'mein', 'nhi', 'nahi', 'aap', 'aapka', 'apna', 'apne',
+  'wala', 'wale', 'wali', 'sabse', 'bahut', 'bohot', 'sirf', 'bina', 'liye', 'saath', 'sath',
+  'kaise', 'kyunki', 'lekin', 'pehle', 'baad', 'zyada', 'jyada', 'accha', 'achha', 'khud',
+  'log', 'logo', 'bada', 'chota', 'naya', 'naye', 'dosto', 'bhai', 'yaar', 'seekh', 'samajh'
+];
+
+/**
+ * Detects whether a video is Indian-market, Indic-script, or Hinglish content.
+ */
+export function isIndianOrHinglishVideo(video) {
+  const rawCombined = `${video.title || ''} ${video.channelName || ''} ${video.snippet || ''}`;
+
+  // 1. Any Indic script or Indian Rupee symbol (₹)
+  if (INDIC_SCRIPT_RE.test(rawCombined) || rawCombined.includes('₹')) {
+    return { matched: true, reason: 'Indic script / INR currency' };
+  }
+
+  // Also check "Rs." / "Rs 500" Indian Rupee notation
+  if (/\brs\.?\s*\d/i.test(rawCombined)) {
+    return { matched: true, reason: 'INR pricing (Rs.)' };
+  }
+
+  // Check channel handle / URL for explicit India markers (e.g., @MarketingIndia, @SalesHindi)
+  const handleNorm = (video.channelUrl || '').toLowerCase();
+  if (/(india|hindi|bharat|desi|hinglish)/.test(handleNorm)) {
+    return { matched: true, reason: 'Indian channel handle' };
+  }
+
+  const normAll = normalizeText(rawCombined);
+
+  // 2. Strong India / Hinglish phrases (whole-word / phrase match)
+  for (const phrase of INDIAN_STRONG_PHRASES) {
+    if (containsWholePhrase(normAll, phrase)) {
+      return { matched: true, reason: `Indian/Hinglish signal ("${phrase}")` };
+    }
+  }
+
+  // 3. Secondary Hinglish density check (>= 2 Hinglish words in title/snippet)
+  let hinglishHits = 0;
+  for (const w of HINGLISH_SECONDARY_WORDS) {
+    if (containsWholePhrase(normAll, w)) {
+      hinglishHits++;
+      if (hinglishHits >= 2) {
+        return { matched: true, reason: 'Hinglish language detected' };
+      }
+    }
+  }
+
+  return { matched: false, reason: null };
+}
+
+export function hasNonLatinScript(video) {
+  const raw = `${video.title || ''} ${video.channelName || ''}`;
+  return NON_LATIN_SCRIPT_RE.test(raw);
+}
+
+/**
  * Scores a single video against a Focus Profile.
  * Returns { allowed, score (0-100), matchedTopics, isPinnedChannel, blockReason }.
  */
@@ -186,6 +283,25 @@ export function scoreVideoAgainstProfile(video, profile, vocab = null) {
   // 1. Hard block: Blocked Channel
   if (isChannelMatch(video, profile.blockedChannels)) {
     return { allowed: false, score: 0, matchedTopics: [], isPinnedChannel: false, blockReason: 'Blocked channel' };
+  }
+
+  // 1b. Hard block: Non-Latin script (when English-only is enabled)
+  if (profile.englishOnly !== false && hasNonLatinScript(video)) {
+    return { allowed: false, score: 0, matchedTopics: [], isPinnedChannel: false, blockReason: 'Non-English script' };
+  }
+
+  // 1c. Hard block: Indian / Hinglish / India-market content (when enabled)
+  if (profile.excludeIndianContent !== false) {
+    const indianCheck = isIndianOrHinglishVideo(video);
+    if (indianCheck.matched) {
+      return {
+        allowed: false,
+        score: 0,
+        matchedTopics: [],
+        isPinnedChannel: false,
+        blockReason: indianCheck.reason
+      };
+    }
   }
 
   // 2. Hard block: Shorts (when enabled)
@@ -349,14 +465,22 @@ export function buildSearchQueriesForProfile(profile) {
 
   for (let i = 0; i < topics.length; i++) {
     const topic = topics[i];
+    // Western YouTube overwhelmingly uses "DTC" while Indian YouTube uses "D2C"
+    const searchTopic =
+      profile.excludeIndianContent !== false
+        ? topic.replace(/\bD2C\b/gi, 'DTC').replace(/\bDTC\s*&\s*DTC\b/gi, 'DTC ecommerce')
+        : topic;
+    const regionSuffix =
+      profile.excludeIndianContent !== false ? ' -india -hindi -indian' : '';
+
     // Clean primary query
-    queries.push({ query: topic, topic });
+    queries.push({ query: `${searchTopic}${regionSuffix}`, topic });
 
     // Add one high-signal practitioner modifier per topic (rotated across modifiers)
     if (modifiers.length > 0) {
       const mod = modifiers[i % modifiers.length];
-      if (!normalizeText(topic).includes(normalizeText(mod))) {
-        queries.push({ query: `${topic} ${mod}`, topic });
+      if (!normalizeText(searchTopic).includes(normalizeText(mod))) {
+        queries.push({ query: `${searchTopic} ${mod}${regionSuffix}`, topic });
       }
     }
   }

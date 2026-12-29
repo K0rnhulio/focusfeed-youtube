@@ -245,7 +245,8 @@ await test('buildSearchQueriesForProfile produces clean deduplicated queries', (
   const queries = buildSearchQueriesForProfile(profile);
   assert.ok(queries.length >= 6 && queries.length <= 10);
   assert.ok(queries.some((q) => q.query.toLowerCase().includes('sales')));
-  assert.ok(queries.some((q) => q.query.toLowerCase().includes('d2c')));
+  assert.ok(queries.some((q) => q.query.toLowerCase().includes('dtc')));
+  assert.ok(queries.every((q) => q.query.includes('-india -hindi -indian')));
 });
 
 await test('Vertex AI endpoint builder supports Express API Key, Global, Regional, and Model Garden OpenAI endpoints', () => {
@@ -332,6 +333,70 @@ await test('Vertex AI Service Account RS256 JWT signer creates cryptographically
   assert.equal(verified, true);
 });
 
+await test('Indian, Hinglish, and Indic-script videos are strictly excluded when excludeIndianContent is enabled', () => {
+  const profile = structuredClone(PROFILE_TEMPLATES[0]);
+  const vocab = buildProfileVocabulary(profile);
+
+  const cases = [
+    {
+      videoId: 'in1',
+      title: 'How India’s Top D2C Brands Do Digital Marketing | 100 Crore Case Study',
+      channelName: 'Ad & Biz Insider',
+      durationSec: 1200,
+      isShort: false
+    },
+    {
+      videoId: 'in2',
+      title: 'Digital Marketing Kaise Sikhe 2026 | Full Course in Hindi',
+      channelName: 'WsCube Tech',
+      durationSec: 1800,
+      isShort: false
+    },
+    {
+      videoId: 'in3',
+      title: 'D2C Brand Shuru Karna Hai? Meta Ads Se 10 Lakh Sales',
+      channelName: 'Ecom Growth',
+      durationSec: 900,
+      isShort: false
+    },
+    {
+      videoId: 'in4',
+      title: 'सेल्स और डिजिटल मार्केटिंग कैसे सीखें',
+      channelName: 'Business Coach',
+      durationSec: 900,
+      isShort: false
+    },
+    {
+      videoId: 'in5',
+      title: 'How Zepto & Mamaearth Built ₹500Cr D2C Brands in Mumbai',
+      channelName: 'Startup Stories',
+      durationSec: 1100,
+      isShort: false
+    }
+  ];
+
+  for (const c of cases) {
+    const res = scoreVideoAgainstProfile(c, profile, vocab);
+    assert.equal(res.allowed, false, `Expected "${c.title}" to be blocked`);
+  }
+
+  // Ensure normal US/UK English D2C/Sales videos still pass cleanly
+  const western = scoreVideoAgainstProfile(
+    {
+      videoId: 'us1',
+      title: 'How Gymshark & Ridge Scaled DTC Meta Ads Past $100M/yr (Full Breakdown)',
+      channelName: 'DTC Growth Lab',
+      durationSec: 1320,
+      snippet: 'Paid social creative testing, landing page CRO, and retention email flows.',
+      isShort: false
+    },
+    profile,
+    vocab
+  );
+  assert.equal(western.allowed, true);
+  assert.ok(western.score >= 70);
+});
+
 // 4. Live YouTube smoke test (verifies both search videoRenderer & channel lockupViewModel)
 await test('Live smoke test: parses real YouTube search & channel videos and scores against Sales/D2C profile', async () => {
   const headers = {
@@ -340,7 +405,7 @@ await test('Live smoke test: parses real YouTube search & channel videos and sco
   };
 
   const [searchRes, channelRes] = await Promise.all([
-    fetch('https://www.youtube.com/results?search_query=D2C+brands+digital+marketing+strategy&sp=EgQIBRAB', { headers }),
+    fetch('https://www.youtube.com/results?search_query=DTC+ecommerce+brands+digital+marketing+strategy+-india+-hindi+-indian&sp=EgQIBRAB&gl=US&hl=en', { headers }),
     fetch('https://www.youtube.com/@AlexHormozi/videos', { headers })
   ]);
 
@@ -357,7 +422,8 @@ await test('Live smoke test: parses real YouTube search & channel videos and sco
   const vocab = buildProfileVocabulary(profile);
   const approved = searchParsed.videos.filter((v) => scoreVideoAgainstProfile(v, profile, vocab).allowed);
   assert.ok(approved.length >= 5, `Expected >= 5 approved Sales/D2C videos, got ${approved.length}`);
-  console.log(`        -> Parsed ${searchParsed.videos.length} search videos (${approved.length} approved), ${channelParsed.videos.length} channel videos (${channelParsed.channel?.name})`);
+  console.log(`        -> Parsed ${searchParsed.videos.length} US search videos (${approved.length} approved, ${searchParsed.videos.length - approved.length} filtered), ${channelParsed.videos.length} channel videos (${channelParsed.channel?.name})`);
+  console.log('        -> Sample approved titles:', approved.slice(0, 5).map((v) => `${v.title} [${v.channelName}]`));
 });
 
 console.log(`\nCompleted: ${passed} tests passed.\n`);

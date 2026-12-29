@@ -38,7 +38,7 @@ copyDir(path.join(rootDir, 'src'), path.join(zenDir, 'src'));
 // 3. Generate classic-script global wrapper for relevance.js (avoids Gecko content-script dynamic ESM issues)
 const relevanceSrc = fs.readFileSync(path.join(rootDir, 'src', 'shared', 'relevance.js'), 'utf8');
 const stripped = relevanceSrc.replace(/^export\s+(?=(?:function|const|let|var)\s)/gm, '');
-const relevanceGlobal = `// Auto-generated from src/shared/relevance.js for Zen Browser / Firefox content script compatibility\n(function () {\n${stripped}\n\nglobalThis.__FOCUSFEED_RELEVANCE__ = {\n  normalizeText,\n  tokenize,\n  normalizeChannelRef,\n  isChannelMatch,\n  buildProfileVocabulary,\n  scoreVideoAgainstProfile,\n  buildSearchQueriesForProfile\n};\n})();\n`;
+const relevanceGlobal = `// Auto-generated from src/shared/relevance.js for Zen Browser / Firefox content script compatibility\n(function () {\n${stripped}\n\nglobalThis.__FOCUSFEED_RELEVANCE__ = {\n  normalizeText,\n  tokenize,\n  normalizeChannelRef,\n  isChannelMatch,\n  isIndianOrHinglishVideo,\n  hasNonLatinScript,\n  buildProfileVocabulary,\n  scoreVideoAgainstProfile,\n  buildSearchQueriesForProfile\n};\n})();\n`;
 
 fs.writeFileSync(path.join(zenDir, 'src', 'shared', 'relevance-global.js'), relevanceGlobal, 'utf8');
 

@@ -163,6 +163,9 @@ function loadProfileIntoForm(profile) {
   document.getElementById('prof-hide-shorts').checked = !!profile.hideShorts;
   document.getElementById('prof-hide-endscreens').checked = !!profile.hideEndScreens;
   document.getElementById('prof-hide-comments').checked = !!profile.hideComments;
+  document.getElementById('prof-region').value = profile.searchRegion || 'US';
+  document.getElementById('prof-english-only').checked = profile.englishOnly !== false;
+  document.getElementById('prof-exclude-indian').checked = profile.excludeIndianContent !== false;
 
   tagState.topics = [...(profile.topics || [])];
   tagState.modifiers = [...(profile.queryModifiers || [])];
@@ -217,6 +220,9 @@ function collectProfileFromForm() {
     blockedChannels: [...tagState.blockedCh],
     strictness: document.getElementById('prof-strictness').value,
     freshness: document.getElementById('prof-freshness').value,
+    searchRegion: document.getElementById('prof-region').value,
+    englishOnly: document.getElementById('prof-english-only').checked,
+    excludeIndianContent: document.getElementById('prof-exclude-indian').checked,
     sidebarMode: document.getElementById('prof-sidebar').value,
     minDurationSec: minMin * 60,
     maxDurationSec: maxMin * 60,

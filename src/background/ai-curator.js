@@ -401,15 +401,28 @@ export async function scoreVideosWithAi(videos, profile, aiConfig) {
     return { scores, warning: null, usedAi: true };
   }
 
+  const regionRules = [];
+  if (profile.englishOnly !== false) {
+    regionRules.push('Strictly English-language videos only (score 0 for non-English titles/channels).');
+  }
+  if (profile.excludeIndianContent !== false) {
+    regionRules.push(
+      'Strictly EXCLUDE any Indian-market, Indian-creator, Hindi, Hinglish, or India-focused content (score 0 immediately).'
+    );
+  }
+
   const batch = uncached.slice(0, 45);
   const systemPrompt =
-    'You are a strict YouTube feed curator. Evaluate each video against the user focus profile and return ONLY valid JSON of the form {"results":[{"id":"videoId","score":0,"reason":"max 6 words"}]}. Score 0-100: 85-100 = directly actionable, high-signal match; 65-84 = solid match; 40-64 = tangential or shallow; 0-39 = off-topic, entertainment, clickbait, or unrelated.';
+    `You are a strict YouTube feed curator. Evaluate each video against the user focus profile and return ONLY valid JSON of the form {"results":[{"id":"videoId","score":0,"reason":"max 6 words"}]}. Score 0-100: 85-100 = directly actionable, high-signal match; 65-84 = solid match; 40-64 = tangential or shallow; 0-39 = off-topic, entertainment, clickbait, or unrelated. ${regionRules.join(' ')}`.trim();
 
   const payload = {
     focusProfile: {
       name: profile.name,
       goal: profile.goal || `Strictly videos about: ${(profile.topics || []).join(', ')}`,
       topics: profile.topics || [],
+      targetRegion: profile.searchRegion || 'US',
+      englishOnly: profile.englishOnly !== false,
+      excludeIndianContent: profile.excludeIndianContent !== false,
       blockedKeywords: (profile.blockedKeywords || []).slice(0, 20)
     },
     videos: batch.map((v) => ({

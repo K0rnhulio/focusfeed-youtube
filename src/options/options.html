@@ -169,6 +169,29 @@
               <span>Hide comments on watch pages</span>
             </label>
           </div>
+
+          <div class="grid-2" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
+            <div class="field">
+              <label for="prof-region">Target YouTube Search Region</label>
+              <select id="prof-region">
+                <option value="US">United States (US — English, Recommended)</option>
+                <option value="GB">United Kingdom (UK — English)</option>
+                <option value="CA">Canada (CA — English)</option>
+                <option value="AU">Australia (AU — English)</option>
+                <option value="ANY">Global / Auto</option>
+              </select>
+            </div>
+            <div class="field" style="justify-content:center;gap:10px;padding-top:18px;">
+              <label class="checkbox-item">
+                <input type="checkbox" id="prof-english-only" />
+                <span>English-only (block non-Latin scripts)</span>
+              </label>
+              <label class="checkbox-item">
+                <input type="checkbox" id="prof-exclude-indian" />
+                <span>Exclude Indian / Hinglish / India-market content</span>
+              </label>
+            </div>
+          </div>
         </div>
 
         <div class="card">

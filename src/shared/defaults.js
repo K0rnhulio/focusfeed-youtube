@@ -58,7 +58,7 @@ export const PROFILE_TEMPLATES = [
     topics: [
       'Sales',
       'Digital Marketing',
-      'D2C Brands',
+      'DTC & D2C Brands',
       'Meta Ads & Performance Marketing',
       'Ecommerce Growth & CRO',
       'Cold Outreach & Closing'
@@ -71,6 +71,9 @@ export const PROFILE_TEMPLATES = [
     blockedChannels: [],
     strictness: 'strict', // 'balanced' | 'strict' | 'zen'
     freshness: 'year', // 'any' | 'year' | 'month' | 'week'
+    searchRegion: 'US', // 'US' | 'GB' | 'CA' | 'AU' | 'ANY'
+    englishOnly: true,
+    excludeIndianContent: true,
     minDurationSec: 120, // skip shorts / ultra-short clips
     maxDurationSec: 0, // 0 = unlimited
     hideShorts: true,
@@ -98,6 +101,9 @@ export const PROFILE_TEMPLATES = [
     blockedChannels: [],
     strictness: 'strict',
     freshness: 'year',
+    searchRegion: 'US',
+    englishOnly: true,
+    excludeIndianContent: true,
     minDurationSec: 180,
     maxDurationSec: 0,
     hideShorts: true,
@@ -125,6 +131,9 @@ export const PROFILE_TEMPLATES = [
     blockedChannels: [],
     strictness: 'strict',
     freshness: 'any',
+    searchRegion: 'US',
+    englishOnly: true,
+    excludeIndianContent: true,
     minDurationSec: 120,
     maxDurationSec: 0,
     hideShorts: true,
@@ -153,6 +162,10 @@ export function createBlankProfile(overrides = {}) {
     blockedChannels: Array.isArray(overrides.blockedChannels) ? overrides.blockedChannels : [],
     strictness: overrides.strictness || 'strict',
     freshness: overrides.freshness || 'year',
+    searchRegion: overrides.searchRegion || 'US',
+    englishOnly: overrides.englishOnly !== undefined ? overrides.englishOnly : true,
+    excludeIndianContent:
+      overrides.excludeIndianContent !== undefined ? overrides.excludeIndianContent : true,
     minDurationSec: typeof overrides.minDurationSec === 'number' ? overrides.minDurationSec : 120,
     maxDurationSec: typeof overrides.maxDurationSec === 'number' ? overrides.maxDurationSec : 0,
     hideShorts: overrides.hideShorts !== undefined ? overrides.hideShorts : true,
