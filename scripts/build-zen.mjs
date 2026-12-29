@@ -35,12 +35,19 @@ fs.mkdirSync(zenDir, { recursive: true });
 copyDir(path.join(rootDir, 'icons'), path.join(zenDir, 'icons'));
 copyDir(path.join(rootDir, 'src'), path.join(zenDir, 'src'));
 
-// 3. Generate classic-script global wrapper for relevance.js (avoids Gecko content-script dynamic ESM issues)
+// 3. Generate classic-script global wrappers for relevance.js & youtube-parser.js
+//    (avoids Gecko content-script dynamic ESM import issues)
 const relevanceSrc = fs.readFileSync(path.join(rootDir, 'src', 'shared', 'relevance.js'), 'utf8');
-const stripped = relevanceSrc.replace(/^export\s+(?=(?:function|const|let|var)\s)/gm, '');
-const relevanceGlobal = `// Auto-generated from src/shared/relevance.js for Zen Browser / Firefox content script compatibility\n(function () {\n${stripped}\n\nglobalThis.__FOCUSFEED_RELEVANCE__ = {\n  normalizeText,\n  tokenize,\n  normalizeChannelRef,\n  isChannelMatch,\n  isIndianOrHinglishVideo,\n  hasNonLatinScript,\n  buildProfileVocabulary,\n  scoreVideoAgainstProfile,\n  buildSearchQueriesForProfile\n};\n})();\n`;
+const strippedRelevance = relevanceSrc.replace(/^export\s+(?=(?:function|const|let|var)\s)/gm, '');
+const relevanceGlobal = `// Auto-generated from src/shared/relevance.js for Zen Browser / Firefox content script compatibility\n(function () {\n${strippedRelevance}\n\nglobalThis.__FOCUSFEED_RELEVANCE__ = {\n  normalizeText,\n  tokenize,\n  normalizeChannelRef,\n  isChannelMatch,\n  isIndianOrHinglishVideo,\n  hasNonLatinScript,\n  buildProfileVocabulary,\n  scoreVideoAgainstProfile,\n  buildSearchQueriesForProfile\n};\n})();\n`;
 
 fs.writeFileSync(path.join(zenDir, 'src', 'shared', 'relevance-global.js'), relevanceGlobal, 'utf8');
+
+const parserSrc = fs.readFileSync(path.join(rootDir, 'src', 'shared', 'youtube-parser.js'), 'utf8');
+const strippedParser = parserSrc.replace(/^export\s+(?=(?:function|const|let|var)\s)/gm, '');
+const parserGlobal = `// Auto-generated from src/shared/youtube-parser.js for Zen Browser / Firefox content script compatibility\n(function () {\n${strippedParser}\n\nglobalThis.__FOCUSFEED_PARSER__ = {\n  extractYtInitialData,\n  parseDurationToSeconds,\n  parseAgeInDays,\n  parseViewCount,\n  extractVideosFromInitialData,\n  parseYouTubeHtml\n};\n})();\n`;
+
+fs.writeFileSync(path.join(zenDir, 'src', 'shared', 'youtube-parser-global.js'), parserGlobal, 'utf8');
 
 // 4. Write Zen Browser / Firefox Gecko MV3 manifest.json
 const chromeManifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
@@ -74,6 +81,7 @@ const zenManifest = {
     {
       matches: ['https://www.youtube.com/*'],
       js: [
+        'src/shared/youtube-parser-global.js',
         'src/shared/relevance-global.js',
         'src/content/content.js'
       ],

@@ -1,8 +1,7 @@
 /**
- * Background Feed Engine: fetches fresh, unpersonalized YouTube videos for the
- * active Focus Profile (using credentials: 'omit' so your YouTube account
- * search/watch history is never altered), scores them with the Smart Hybrid
- * Engine (+ optional AI Curator), diversifies results, and caches them locally.
+ * Background Feed Engine: caches feeds, scores candidates with the Smart Hybrid
+ * Engine (+ optional Vertex AI / LLM Curator), diversifies results, and provides
+ * a fallback HTML/search fetcher when called outside a youtube.com tab.
  */
 
 import { parseYouTubeHtml } from '../shared/youtube-parser.js';
@@ -21,18 +20,17 @@ import { scoreVideosWithAi } from './ai-curator.js';
 
 const CACHE_TTL_MS = 25 * 60 * 1000; // 25 minutes
 
-// YouTube search `sp` filters (Type: Video + upload window)
 const FRESHNESS_SP = {
-  any: 'EgIQAQ%3D%3D',   // Videos only
-  year: 'EgQIBRAB',      // Past year + Videos
-  month: 'EgQIBBAB',     // Past month + Videos
-  week: 'EgQIAxAB'       // Past week + Videos
+  any: 'EgIQAQ%3D%3D',
+  year: 'EgQIBRAB',
+  month: 'EgQIBBAB',
+  week: 'EgQIAxAB'
 };
 
 async function fetchYouTubePage(url) {
   const res = await fetch(url, {
     method: 'GET',
-    credentials: 'omit', // Critical: zero cookies sent -> never alters user's YouTube history
+    credentials: 'omit',
     cache: 'no-store',
     headers: {
       'Accept-Language': 'en-US,en;q=0.9'
@@ -44,7 +42,7 @@ async function fetchYouTubePage(url) {
   return res.text();
 }
 
-async function fetchSearchTopic(queryObj, freshness, searchRegion = 'US') {
+async function fetchSearchTopicFallback(queryObj, freshness, searchRegion = 'US') {
   const sp = FRESHNESS_SP[freshness] || FRESHNESS_SP.any;
   const glParam = searchRegion && searchRegion !== 'ANY' ? `&gl=${encodeURIComponent(searchRegion)}&hl=en` : '&hl=en';
   const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(
@@ -53,20 +51,22 @@ async function fetchSearchTopic(queryObj, freshness, searchRegion = 'US') {
   try {
     const html = await fetchYouTubePage(url);
     const { videos } = parseYouTubeHtml(html);
-    return videos.map((v) => ({
-      ...v,
-      sourceTopic: queryObj.topic,
-      sourceType: 'topic'
-    }));
+    return {
+      videos: videos.map((v) => ({
+        ...v,
+        sourceTopic: queryObj.topic,
+        sourceType: 'topic'
+      })),
+      error: null
+    };
   } catch (err) {
-    console.warn('[FocusFeed] Search fetch failed for', queryObj.query, err);
-    return [];
+    return { videos: [], error: err?.message || 'Fetch failed' };
   }
 }
 
-async function fetchPinnedChannel(channelRef) {
+async function fetchPinnedChannelFallback(channelRef) {
   const trimmed = (channelRef || '').trim();
-  if (!trimmed) return [];
+  if (!trimmed) return { videos: [], error: null };
 
   let channelVideosUrl = null;
   if (/^https?:\/\/(www\.)?youtube\.com\//i.test(trimmed)) {
@@ -82,35 +82,38 @@ async function fetchPinnedChannel(channelRef) {
     if (channelVideosUrl) {
       const html = await fetchYouTubePage(channelVideosUrl);
       const { videos } = parseYouTubeHtml(html);
-      return videos.slice(0, 12).map((v) => ({
-        ...v,
-        sourceTopic: 'Pinned Channel',
-        sourceType: 'pinned'
-      }));
+      return {
+        videos: videos.slice(0, 12).map((v) => ({
+          ...v,
+          sourceTopic: 'Pinned Channel',
+          sourceType: 'pinned'
+        })),
+        error: null
+      };
     }
 
-    // Fallback for plain channel name (e.g., "Alex Hormozi"): search and keep matching channel
     const html = await fetchYouTubePage(
-      `https://www.youtube.com/results?search_query=${encodeURIComponent(trimmed)}&sp=${FRESHNESS_SP.any}`
+      `https://www.youtube.com/results?search_query=${encodeURIComponent(trimmed)}&sp=${FRESHNESS_SP.any}&gl=US&hl=en`
     );
     const { videos } = parseYouTubeHtml(html);
-    return videos
-      .filter((v) => isChannelMatch(v, [trimmed]))
-      .slice(0, 10)
-      .map((v) => ({
-        ...v,
-        sourceTopic: 'Pinned Channel',
-        sourceType: 'pinned'
-      }));
+    return {
+      videos: videos
+        .filter((v) => isChannelMatch(v, [trimmed]))
+        .slice(0, 10)
+        .map((v) => ({
+          ...v,
+          sourceTopic: 'Pinned Channel',
+          sourceType: 'pinned'
+        })),
+      error: null
+    };
   } catch (err) {
-    console.warn('[FocusFeed] Pinned channel fetch failed for', trimmed, err);
-    return [];
+    return { videos: [], error: err?.message || 'Pinned channel fetch failed' };
   }
 }
 
 /**
- * Interleaves scored videos so the feed mixes topics & channels nicely
- * instead of clustering 8 videos from the same channel or same query together.
+ * Interleaves scored videos so the feed mixes topics & channels nicely.
  */
 function diversifyVideos(scoredVideos) {
   const sorted = [...scoredVideos].sort((a, b) => {
@@ -134,11 +137,11 @@ function diversifyVideos(scoredVideos) {
 
       const chKey = (candidate.channelName || '').toLowerCase();
       const chCount = channelCounts.get(chKey) || 0;
-      adj -= chCount * 14; // gently spread channels out
+      adj -= chCount * 14;
 
       const primaryTopic = candidate.matchedTopics?.[0] || candidate.sourceTopic || '';
       if (primaryTopic && recentTopics.slice(-2).includes(primaryTopic)) {
-        adj -= 9; // gently rotate topics
+        adj -= 9;
       }
 
       if (adj > bestAdjusted) {
@@ -158,76 +161,77 @@ function diversifyVideos(scoredVideos) {
 }
 
 /**
- * Generates or returns a cached Focus Feed for the given profile.
+ * Checks if a fresh cached feed exists matching the current profile & AI config signature.
  */
-export async function getOrGenerateFeed(profile, aiConfig, { forceRefresh = false } = {}) {
-  if (!profile) {
-    return { videos: [], totalFetched: 0, filteredOut: 0, fetchedAt: Date.now(), aiWarning: null, usedAi: false };
-  }
-
+export async function getValidCachedFeed(profile, aiConfig) {
+  if (!profile) return null;
   const signature = computeProfileSignature(profile, aiConfig);
-  if (!forceRefresh) {
-    const cached = await getCachedFeed(profile.id);
-    if (
-      cached &&
-      cached.signature === signature &&
-      Date.now() - cached.fetchedAt < CACHE_TTL_MS &&
-      Array.isArray(cached.videos) &&
-      cached.videos.length > 0
-    ) {
-      return { ...cached, fromCache: true };
-    }
+  const cached = await getCachedFeed(profile.id);
+  if (
+    cached &&
+    cached.signature === signature &&
+    Date.now() - cached.fetchedAt < CACHE_TTL_MS &&
+    Array.isArray(cached.videos) &&
+    cached.videos.length > 0
+  ) {
+    return { ...cached, fromCache: true };
   }
+  return null;
+}
 
-  const queries = buildSearchQueriesForProfile(profile);
-  const pinnedChannels = (profile.pinnedChannels || []).slice(0, 8);
+/**
+ * Curates raw fetched candidate videos (typically fetched same-origin via InnerTube
+ * inside youtube.com), applies Hybrid + optional AI scoring, diversifies, and caches.
+ */
+export async function curateCandidates(profile, aiConfig, rawCandidates, { fetchErrors = [] } = {}) {
+  const signature = computeProfileSignature(profile, aiConfig);
+  const list = Array.isArray(rawCandidates) ? rawCandidates : [];
 
-  if (queries.length === 0 && pinnedChannels.length === 0) {
-    const empty = {
+  if (list.length === 0) {
+    const errMsg =
+      fetchErrors.length > 0
+        ? `Could not fetch videos from YouTube (${fetchErrors[0]}).`
+        : 'YouTube returned 0 candidate videos for these topics. Try refreshing or broadening your topics.';
+    return {
       signature,
-      profileId: profile.id,
+      profileId: profile?.id || null,
       videos: [],
       totalFetched: 0,
       filteredOut: 0,
       fetchedAt: Date.now(),
       aiWarning: null,
       usedAi: false,
-      fromCache: false
+      fromCache: false,
+      error: errMsg
     };
-    return empty;
   }
 
-  // Fetch topics + pinned channels concurrently
-  const region = profile.searchRegion || 'US';
-  const tasks = [
-    ...queries.map((q) => fetchSearchTopic(q, profile.freshness || 'year', region)),
-    ...pinnedChannels.map((ch) => fetchPinnedChannel(ch))
-  ];
-
-  const batches = await Promise.all(tasks);
-
-  // Deduplicate by videoId while merging all sourceTopics (so topic chips never lose shared videos)
+  // Deduplicate by videoId while merging all sourceTopics
   const byId = new Map();
-  for (const batch of batches) {
-    for (const video of batch) {
-      const existing = byId.get(video.videoId);
-      if (!existing) {
+  for (const video of list) {
+    if (!video?.videoId) continue;
+    const existing = byId.get(video.videoId);
+    if (!existing) {
+      byId.set(video.videoId, {
+        ...video,
+        sourceTopics: video.sourceTopics
+          ? [...video.sourceTopics]
+          : video.sourceTopic
+          ? [video.sourceTopic]
+          : []
+      });
+    } else {
+      const mergedTopics = new Set(existing.sourceTopics || []);
+      if (video.sourceTopic) mergedTopics.add(video.sourceTopic);
+      for (const st of video.sourceTopics || []) mergedTopics.add(st);
+      if (video.sourceType === 'pinned' && existing.sourceType !== 'pinned') {
         byId.set(video.videoId, {
+          ...existing,
           ...video,
-          sourceTopics: video.sourceTopic ? [video.sourceTopic] : []
+          sourceTopics: [...mergedTopics]
         });
       } else {
-        const mergedTopics = new Set(existing.sourceTopics || []);
-        if (video.sourceTopic) mergedTopics.add(video.sourceTopic);
-        if (video.sourceType === 'pinned' && existing.sourceType !== 'pinned') {
-          byId.set(video.videoId, {
-            ...existing,
-            ...video,
-            sourceTopics: [...mergedTopics]
-          });
-        } else {
-          existing.sourceTopics = [...mergedTopics];
-        }
+        existing.sourceTopics = [...mergedTopics];
       }
     }
   }
@@ -235,7 +239,7 @@ export async function getOrGenerateFeed(profile, aiConfig, { forceRefresh = fals
   const allCandidates = [...byId.values()];
   const vocab = buildProfileVocabulary(profile);
 
-  // Stage 1: Fast local hybrid scoring & hard filters (blocklists, Shorts, duration)
+  // Stage 1: Smart Hybrid local scoring & hard filters
   const locallyApproved = [];
   let filteredOut = 0;
 
@@ -261,10 +265,9 @@ export async function getOrGenerateFeed(profile, aiConfig, { forceRefresh = fals
     });
   }
 
-  // Sort by local score before optional AI pass so AI evaluates the strongest candidates
   locallyApproved.sort((a, b) => b.finalScore - a.finalScore);
 
-  // Stage 2: Optional AI Relevance Curation
+  // Stage 2: Optional Vertex AI / LLM Relevance Curation
   let aiWarning = null;
   let usedAi = false;
   let finalVideos = locallyApproved;
@@ -289,7 +292,6 @@ export async function getOrGenerateFeed(profile, aiConfig, { forceRefresh = fals
             filteredOut++;
           }
         } else {
-          // Video wasn't in the first 45 sent to AI; keep if strong local match
           if (v.localScore >= 50 || v.isPinnedChannel) {
             aiFiltered.push(v);
           } else {
@@ -300,7 +302,6 @@ export async function getOrGenerateFeed(profile, aiConfig, { forceRefresh = fals
       if (aiFiltered.length > 0) {
         finalVideos = aiFiltered;
       } else {
-        // Safety net: if AI threshold eliminated every single candidate, keep top scored ones with a clear note
         finalVideos = [...locallyApproved]
           .sort((a, b) => (b.aiScore ?? b.finalScore) - (a.aiScore ?? a.finalScore))
           .slice(0, 12);
@@ -320,9 +321,57 @@ export async function getOrGenerateFeed(profile, aiConfig, { forceRefresh = fals
     fetchedAt: Date.now(),
     aiWarning,
     usedAi,
-    fromCache: false
+    fromCache: false,
+    error: null
   };
 
-  await setCachedFeed(profile.id, feedData);
+  if (diversified.length > 0) {
+    await setCachedFeed(profile.id, feedData);
+  }
   return feedData;
+}
+
+/**
+ * Fallback background feed generator (checks cache first, then fetches via HTML GET).
+ */
+export async function getOrGenerateFeed(profile, aiConfig, { forceRefresh = false } = {}) {
+  if (!profile) {
+    return { videos: [], totalFetched: 0, filteredOut: 0, fetchedAt: Date.now(), aiWarning: null, usedAi: false };
+  }
+
+  if (!forceRefresh) {
+    const cached = await getValidCachedFeed(profile, aiConfig);
+    if (cached) return cached;
+  }
+
+  const queries = buildSearchQueriesForProfile(profile);
+  const pinnedChannels = (profile.pinnedChannels || []).slice(0, 8);
+  if (queries.length === 0 && pinnedChannels.length === 0) {
+    return {
+      signature: computeProfileSignature(profile, aiConfig),
+      profileId: profile.id,
+      videos: [],
+      totalFetched: 0,
+      filteredOut: 0,
+      fetchedAt: Date.now(),
+      aiWarning: null,
+      usedAi: false,
+      fromCache: false
+    };
+  }
+
+  const region = profile.searchRegion || 'US';
+  const results = await Promise.all([
+    ...queries.map((q) => fetchSearchTopicFallback(q, profile.freshness || 'year', region)),
+    ...pinnedChannels.map((ch) => fetchPinnedChannelFallback(ch))
+  ]);
+
+  const candidates = [];
+  const fetchErrors = [];
+  for (const r of results) {
+    if (r.videos?.length) candidates.push(...r.videos);
+    if (r.error) fetchErrors.push(r.error);
+  }
+
+  return curateCandidates(profile, aiConfig, candidates, { fetchErrors });
 }

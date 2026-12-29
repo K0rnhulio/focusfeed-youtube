@@ -10,6 +10,7 @@ import { PROFILE_TEMPLATES } from '../src/shared/defaults.js';
 import { buildVertexEndpoint, createServiceAccountJwt } from '../src/background/ai-curator.js';
 import {
   extractYtInitialData,
+  extractVideosFromInitialData,
   parseDurationToSeconds,
   parseAgeInDays,
   parseViewCount,
@@ -85,13 +86,17 @@ await test('Zen Browser build (dist/zen + dist/focusfeed-zen.xpi) is valid Gecko
     assert.match(perm, geckoMatchRe, `Invalid Gecko host_permission match pattern: ${perm}`);
   }
 
-  // Execute classic relevance-global.js in an isolated sandbox to verify zero ESM syntax & working exports
+  // Execute classic relevance-global.js & youtube-parser-global.js in an isolated sandbox
   const globalScript = fs.readFileSync(path.join(zenDir, 'src', 'shared', 'relevance-global.js'), 'utf8');
+  const parserScript = fs.readFileSync(path.join(zenDir, 'src', 'shared', 'youtube-parser-global.js'), 'utf8');
   const sandbox = {};
   sandbox.globalThis = sandbox;
   vm.runInNewContext(globalScript, sandbox);
+  vm.runInNewContext(parserScript, sandbox);
   assert.equal(typeof sandbox.__FOCUSFEED_RELEVANCE__?.scoreVideoAgainstProfile, 'function');
   assert.equal(typeof sandbox.__FOCUSFEED_RELEVANCE__?.buildProfileVocabulary, 'function');
+  assert.equal(typeof sandbox.__FOCUSFEED_PARSER__?.extractVideosFromInitialData, 'function');
+  assert.equal(typeof sandbox.__FOCUSFEED_PARSER__?.parseYouTubeHtml, 'function');
 
   // Verify .xpi exists and uses forward-slash paths with manifest.json at root
   const xpiPath = path.join(rootDir, 'dist', 'focusfeed-zen.xpi');
@@ -105,6 +110,7 @@ await test('Zen Browser build (dist/zen + dist/focusfeed-zen.xpi) is valid Gecko
   );
   assert.ok(entries.includes('manifest.json'), '.xpi missing root manifest.json');
   assert.ok(entries.includes('src/shared/relevance-global.js'), '.xpi missing relevance-global.js');
+  assert.ok(entries.includes('src/shared/youtube-parser-global.js'), '.xpi missing youtube-parser-global.js');
   assert.ok(entries.every((e) => !e.includes('\\')), '.xpi contains invalid Windows backslash paths');
 });
 
@@ -430,25 +436,33 @@ await test('Live smoke test: parses real YouTube search & channel videos and sco
     'Accept-Language': 'en-US,en;q=0.9'
   };
 
-  const [searchRes, channelRes] = await Promise.all([
-    fetch('https://www.youtube.com/results?search_query=DTC+ecommerce+brands+digital+marketing+strategy+-india+-hindi+-indian&sp=EgQIBRAB&gl=US&hl=en', { headers }),
+  const [innerRes, channelRes] = await Promise.all([
+    fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://www.youtube.com' },
+      body: JSON.stringify({
+        context: { client: { clientName: 'WEB', clientVersion: '2.20261201.00.00', hl: 'en', gl: 'US' } },
+        query: 'DTC ecommerce brands digital marketing strategy -india -hindi -indian -wallah',
+        params: 'EgQIBRAB'
+      })
+    }),
     fetch('https://www.youtube.com/@AlexHormozi/videos', { headers })
   ]);
 
-  assert.equal(searchRes.status, 200);
+  assert.equal(innerRes.status, 200);
   assert.equal(channelRes.status, 200);
 
-  const searchParsed = parseYouTubeHtml(await searchRes.text());
+  const searchVideos = extractVideosFromInitialData(await innerRes.json());
   const channelParsed = parseYouTubeHtml(await channelRes.text());
 
-  assert.ok(searchParsed.videos.length >= 8, `Expected >= 8 search videos, got ${searchParsed.videos.length}`);
+  assert.ok(searchVideos.length >= 8, `Expected >= 8 InnerTube search videos, got ${searchVideos.length}`);
   assert.ok(channelParsed.videos.length >= 8, `Expected >= 8 channel videos (lockupViewModel), got ${channelParsed.videos.length}`);
 
   const profile = PROFILE_TEMPLATES[0];
   const vocab = buildProfileVocabulary(profile);
-  const approved = searchParsed.videos.filter((v) => scoreVideoAgainstProfile(v, profile, vocab).allowed);
+  const approved = searchVideos.filter((v) => scoreVideoAgainstProfile(v, profile, vocab).allowed);
   assert.ok(approved.length >= 5, `Expected >= 5 approved Sales/D2C videos, got ${approved.length}`);
-  console.log(`        -> Parsed ${searchParsed.videos.length} US search videos (${approved.length} approved, ${searchParsed.videos.length - approved.length} filtered), ${channelParsed.videos.length} channel videos (${channelParsed.channel?.name})`);
+  console.log(`        -> Parsed ${searchVideos.length} InnerTube US videos (${approved.length} approved, ${searchVideos.length - approved.length} filtered), ${channelParsed.videos.length} channel videos (${channelParsed.channel?.name})`);
   console.log('        -> Sample approved titles:', approved.slice(0, 5).map((v) => `${v.title} [${v.channelName}]`));
 });
 

@@ -13,13 +13,22 @@
 
   const ext = typeof globalThis.browser !== 'undefined' ? globalThis.browser : globalThis.chrome;
 
-  // Prefer pre-loaded global relevance bundle (Zen/Firefox MV3 safe), else dynamic ESM import (Chrome)
+  // Prefer pre-loaded global bundles (Zen/Firefox MV3 safe), else dynamic ESM import (Chrome)
   let relevanceMod = globalThis.__FOCUSFEED_RELEVANCE__ || null;
   if (!relevanceMod) {
     try {
       relevanceMod = await import(ext.runtime.getURL('src/shared/relevance.js'));
     } catch (err) {
       console.error('[FocusFeed] Failed to load relevance module:', err);
+    }
+  }
+
+  let parserMod = globalThis.__FOCUSFEED_PARSER__ || null;
+  if (!parserMod) {
+    try {
+      parserMod = await import(ext.runtime.getURL('src/shared/youtube-parser.js'));
+    } catch (err) {
+      console.error('[FocusFeed] Failed to load youtube-parser module:', err);
     }
   }
 
@@ -145,6 +154,151 @@
   }
 
   // ==========================================================================
+  // SAME-ORIGIN YOUTUBE INNERTUBE FETCHER (credentials: 'omit', zero consent walls)
+  // ==========================================================================
+
+  const FRESHNESS_PARAMS = {
+    any: 'EgIQAQ==',
+    year: 'EgQIBRAB',
+    month: 'EgQIBBAB',
+    week: 'EgQIAxAB'
+  };
+
+  async function runPool(items, concurrency, worker) {
+    const results = [];
+    let idx = 0;
+    const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (idx < items.length) {
+        const current = idx++;
+        results[current] = await worker(items[current]);
+      }
+    });
+    await Promise.all(runners);
+    return results;
+  }
+
+  async function fetchTopicInPage(queryObj, freshness, region) {
+    const gl = region && region !== 'ANY' ? region : 'US';
+    const params = FRESHNESS_PARAMS[freshness] || FRESHNESS_PARAMS.year;
+
+    // 1. Primary: Same-origin InnerTube JSON API (fast, no consent redirect, zero cookies)
+    try {
+      const res = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+        method: 'POST',
+        credentials: 'omit',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: 'WEB',
+              clientVersion: '2.20261201.00.00',
+              hl: 'en',
+              gl
+            }
+          },
+          query: queryObj.query,
+          params
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const videos = parserMod.extractVideosFromInitialData(data);
+        if (videos.length > 0) {
+          return {
+            videos: videos.map((v) => ({ ...v, sourceTopic: queryObj.topic, sourceType: 'topic' })),
+            error: null
+          };
+        }
+      }
+    } catch {
+      // Fall through to HTML fallback below
+    }
+
+    // 2. Fallback: Same-origin HTML /results GET (credentials: 'omit')
+    try {
+      const sp = encodeURIComponent(params);
+      const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+        queryObj.query
+      )}&sp=${sp}&gl=${encodeURIComponent(gl)}&hl=en`;
+      const res = await fetch(url, { method: 'GET', credentials: 'omit', cache: 'no-store' });
+      if (!res.ok) return { videos: [], error: `HTTP ${res.status}` };
+      const { videos } = parserMod.parseYouTubeHtml(await res.text());
+      return {
+        videos: videos.map((v) => ({ ...v, sourceTopic: queryObj.topic, sourceType: 'topic' })),
+        error: null
+      };
+    } catch (err) {
+      return { videos: [], error: err?.message || 'Network error' };
+    }
+  }
+
+  async function fetchPinnedChannelInPage(channelRef, region) {
+    const trimmed = (channelRef || '').trim();
+    if (!trimmed) return { videos: [], error: null };
+
+    let channelUrl = null;
+    if (/^https?:\/\/(www\.)?youtube\.com\//i.test(trimmed)) {
+      channelUrl = `${trimmed.replace(/\/+(videos|shorts|streams|featured)?\/?$/i, '')}/videos`;
+    } else if (trimmed.startsWith('@')) {
+      channelUrl = `https://www.youtube.com/${trimmed}/videos`;
+    } else if (/^UC[a-zA-Z0-9_-]{20,}$/.test(trimmed)) {
+      channelUrl = `https://www.youtube.com/channel/${trimmed}/videos`;
+    }
+
+    if (channelUrl) {
+      try {
+        const res = await fetch(channelUrl, { method: 'GET', credentials: 'omit', cache: 'no-store' });
+        if (res.ok) {
+          const { videos } = parserMod.parseYouTubeHtml(await res.text());
+          if (videos.length > 0) {
+            return {
+              videos: videos.slice(0, 12).map((v) => ({
+                ...v,
+                sourceTopic: 'Pinned Channel',
+                sourceType: 'pinned'
+              })),
+              error: null
+            };
+          }
+        }
+      } catch {
+        // Fallback to InnerTube search below
+      }
+    }
+
+    // Fallback: search by channel name/handle via InnerTube and filter to that channel
+    const searchRes = await fetchTopicInPage({ query: trimmed, topic: 'Pinned Channel' }, 'any', region);
+    return {
+      videos: searchRes.videos
+        .filter((v) => relevanceMod.isChannelMatch(v, [trimmed]))
+        .slice(0, 10)
+        .map((v) => ({ ...v, sourceTopic: 'Pinned Channel', sourceType: 'pinned' })),
+      error: searchRes.error
+    };
+  }
+
+  async function fetchFeedCandidatesInPage(profile) {
+    const queries = relevanceMod.buildSearchQueriesForProfile(profile);
+    const pinned = (profile.pinnedChannels || []).slice(0, 8);
+    const freshness = profile.freshness || 'year';
+    const region = profile.searchRegion || 'US';
+
+    const tasks = [
+      ...queries.map((q) => () => fetchTopicInPage(q, freshness, region)),
+      ...pinned.map((ch) => () => fetchPinnedChannelInPage(ch, region))
+    ];
+
+    const batches = await runPool(tasks, 4, (fn) => fn());
+    const candidates = [];
+    const fetchErrors = [];
+    for (const b of batches) {
+      if (b?.videos?.length) candidates.push(...b.videos);
+      if (b?.error) fetchErrors.push(b.error);
+    }
+    return { candidates, fetchErrors };
+  }
+
+  // ==========================================================================
   // FETCH FEED & CACHE
   // ==========================================================================
 
@@ -158,13 +312,51 @@
     }
     renderHomeFeed();
 
-    const resp = await sendMsg({
-      type: 'GET_FEED',
-      profileId: profile.id,
-      forceRefresh
-    });
+    // Step 1: Try instant valid cache unless forced refresh
+    if (!forceRefresh) {
+      const cacheResp = await sendMsg({
+        type: 'GET_CACHED_FEED',
+        profileId: profile.id,
+        forceRefresh: false
+      });
+      if (gen !== loadGeneration) return;
+      if (cacheResp?.ok && cacheResp.feed?.videos?.length > 0) {
+        isLoadingFeed = false;
+        currentFeed = cacheResp.feed;
+        if (cacheResp.state) state = cacheResp.state;
+        if (getPageType() === 'home') renderHomeFeed();
+        if (getPageType() === 'watch') updateWatchSidebar();
+        return;
+      }
+    }
 
-    // Drop stale response if a newer refresh or profile switch started
+    // Step 2: Fetch same-origin on youtube.com via InnerTube JSON API (immune to consent walls & extension Origin 403s)
+    let resp;
+    if (relevanceMod && parserMod) {
+      const hasCriteria =
+        (profile.topics && profile.topics.length > 0) ||
+        (profile.pinnedChannels && profile.pinnedChannels.length > 0);
+      if (!hasCriteria) {
+        resp = { ok: true, feed: { profileId: profile.id, videos: [], totalFetched: 0, filteredOut: 0 } };
+      } else {
+        const { candidates, fetchErrors } = await fetchFeedCandidatesInPage(profile);
+        if (gen !== loadGeneration) return;
+        resp = await sendMsg({
+          type: 'CURATE_FEED',
+          profileId: profile.id,
+          candidates,
+          fetchErrors
+        });
+      }
+    } else {
+      // Fallback to background fetch if shared modules couldn't load
+      resp = await sendMsg({
+        type: 'GET_FEED',
+        profileId: profile.id,
+        forceRefresh
+      });
+    }
+
     if (gen !== loadGeneration) return;
 
     isLoadingFeed = false;
