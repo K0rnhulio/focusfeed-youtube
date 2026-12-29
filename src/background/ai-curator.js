@@ -127,7 +127,7 @@ async function getServiceAccountAccessToken(serviceAccountJson) {
  * or Model Garden OpenAI-compatible partner models (e.g. `meta/llama-3.3-70b-instruct-maas`).
  */
 export function buildVertexEndpoint({ authMode, projectId, location, model }) {
-  const cleanModel = (model || 'gemini-2.5-flash').trim();
+  const cleanModel = (model || 'gemini-3-flash-preview').trim();
   const cleanLocation = (location || 'global').trim() || 'global';
   const cleanProject = (projectId || '').trim();
   const host =
@@ -204,7 +204,7 @@ async function callVertexJson(aiConfig, systemPrompt, userPrompt) {
   const authMode = aiConfig.vertexAuthMode || 'api_key';
   let projectId = (aiConfig.vertexProjectId || '').trim();
   const location = (aiConfig.vertexLocation || 'global').trim() || 'global';
-  const model = (aiConfig.model || 'gemini-2.5-flash').trim();
+  const model = (aiConfig.model || 'gemini-3-flash-preview').trim();
 
   const headers = { 'Content-Type': 'application/json' };
 

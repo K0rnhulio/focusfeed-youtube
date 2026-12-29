@@ -245,23 +245,23 @@
             <div class="field" id="vertex-preset-wrap">
               <label for="vertex-model-preset">Vertex AI Model Preset</label>
               <select id="vertex-model-preset">
-                <option value="gemini-2.5-flash">Gemini 2.5 Flash (Fast &amp; sharp — Recommended)</option>
-                <option value="gemini-2.5-pro">Gemini 2.5 Pro (Deepest reasoning &amp; strictness)</option>
-                <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (Ultra-fast, lowest cost)</option>
-                <option value="gemini-3-pro-preview">Gemini 3 Pro Preview (Global endpoint)</option>
-                <option value="gemini-3-flash-preview">Gemini 3 Flash Preview (Global endpoint)</option>
+                <option value="gemini-3-flash-preview">Gemini 3 Flash Preview (Fast &amp; sharp — Recommended)</option>
+                <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro Preview (Flagship reasoning &amp; strictness)</option>
+                <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (Ultra-fast, lowest cost)</option>
+                <option value="gemini-2.5-flash">Gemini 2.5 Flash (Legacy / regional)</option>
+                <option value="gemini-2.5-pro">Gemini 2.5 Pro (Legacy / regional)</option>
                 <option value="custom">Custom / Model Garden ID (type below)</option>
               </select>
             </div>
             <div class="field">
               <label for="ai-model">Model ID <span class="hint">(Supports Gemini IDs or Model Garden e.g. meta/llama-3.3-70b-instruct-maas)</span></label>
-              <input type="text" id="ai-model" placeholder="gemini-2.5-flash" />
+              <input type="text" id="ai-model" placeholder="gemini-3-flash-preview" />
             </div>
             <div class="field" id="vertex-auth-wrap">
               <label for="vertex-auth-mode">Vertex AI Authentication</label>
               <select id="vertex-auth-mode">
-                <option value="service_account">GCP Service Account JSON (Auto-refreshing OAuth2 — Recommended)</option>
-                <option value="api_key">Vertex AI API Key (Express / Global Endpoint)</option>
+                <option value="api_key">Vertex AI API Key (Express / Global — Recommended)</option>
+                <option value="service_account">GCP Service Account JSON (Auto-refreshing OAuth2)</option>
                 <option value="bearer_token">Manual OAuth2 Access Token (gcloud auth print-access-token)</option>
               </select>
             </div>

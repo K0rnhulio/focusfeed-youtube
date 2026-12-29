@@ -1,6 +1,6 @@
 {
   "name": "focusfeed-youtube",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "private": true,
   "type": "module",
   "description": "Browser extension (Zen Browser / Firefox & Chrome) that replaces your YouTube feed with strict, switchable Focus Profiles tailored to your exact interests.",

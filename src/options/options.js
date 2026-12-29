@@ -236,8 +236,8 @@ function loadAiIntoForm() {
   const ai = state.ai || {};
   document.getElementById('ai-enabled').checked = !!ai.enabled;
   document.getElementById('ai-provider').value = ai.provider || 'vertex';
-  document.getElementById('ai-model').value = ai.model || 'gemini-2.5-flash';
-  document.getElementById('vertex-auth-mode').value = ai.vertexAuthMode || 'service_account';
+  document.getElementById('ai-model').value = ai.model || 'gemini-3-flash-preview';
+  document.getElementById('vertex-auth-mode').value = ai.vertexAuthMode || 'api_key';
   document.getElementById('vertex-project-id').value = ai.vertexProjectId || '';
   document.getElementById('vertex-location').value = ai.vertexLocation || 'global';
   document.getElementById('vertex-sa-json').value = ai.vertexServiceAccountJson || '';
@@ -245,8 +245,8 @@ function loadAiIntoForm() {
   document.getElementById('ai-baseurl').value = ai.baseUrl || '';
 
   const presetSelect = document.getElementById('vertex-model-preset');
-  const knownPreset = VERTEX_MODEL_PRESETS.some((p) => p.id === (ai.model || 'gemini-2.5-flash'));
-  presetSelect.value = knownPreset ? ai.model || 'gemini-2.5-flash' : 'custom';
+  const knownPreset = VERTEX_MODEL_PRESETS.some((p) => p.id === (ai.model || 'gemini-3-flash-preview'));
+  presetSelect.value = knownPreset ? ai.model || 'gemini-3-flash-preview' : 'custom';
 
   const score = typeof ai.minAiScore === 'number' ? ai.minAiScore : 62;
   document.getElementById('ai-min-score').value = score;
@@ -285,7 +285,7 @@ function updateAiProviderFields() {
   baseWrap.style.display = provider === 'ollama' || provider === 'custom' ? 'flex' : 'none';
 
   if ((provider === 'vertex' || provider === 'gemini') && (!modelInput.value || modelInput.value.startsWith('gpt-') || modelInput.value.startsWith('llama'))) {
-    modelInput.value = 'gemini-2.5-flash';
+    modelInput.value = 'gemini-3-flash-preview';
   } else if (provider === 'openai' && (!modelInput.value || modelInput.value.startsWith('gemini') || modelInput.value.startsWith('llama'))) {
     modelInput.value = 'gpt-4o-mini';
   } else if (provider === 'ollama' && (!modelInput.value || modelInput.value.startsWith('gemini') || modelInput.value.startsWith('gpt-'))) {

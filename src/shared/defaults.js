@@ -29,22 +29,22 @@ export const DEFAULT_BLOCKED_KEYWORDS = [
 export const DEFAULT_AI_CONFIG = {
   enabled: false,
   provider: 'vertex', // 'vertex' | 'gemini' | 'openai' | 'ollama' | 'custom'
-  vertexAuthMode: 'service_account', // 'api_key' | 'service_account' | 'bearer_token'
+  vertexAuthMode: 'api_key', // 'api_key' | 'service_account' | 'bearer_token'
   vertexProjectId: '',
   vertexLocation: 'global', // 'global' | 'us-central1' | 'europe-west4' | 'asia-southeast1' | ...
   vertexServiceAccountJson: '',
   apiKey: '', // API key (Vertex Express / Gemini / OpenAI) or OAuth Bearer token for vertex bearer_token mode
-  model: 'gemini-2.5-flash',
+  model: 'gemini-3-flash-preview',
   baseUrl: '',
   minAiScore: 62
 };
 
 export const VERTEX_MODEL_PRESETS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Fast & sharp — Recommended)' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Deepest reasoning & strictness)' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Ultra-fast, lowest cost)' },
-  { id: 'gemini-3-pro-preview', label: 'Gemini 3 Pro Preview (Global endpoint)' },
-  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview (Global endpoint)' }
+  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview (Fast & sharp — Recommended)' },
+  { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro Preview (Flagship reasoning & strictness)' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (Ultra-fast, lowest cost)' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Legacy / regional)' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Legacy / regional)' }
 ];
 
 export const PROFILE_TEMPLATES = [
