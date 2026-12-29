@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FocusFeed — Profile Studio & Settings</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <div class="studio">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <img src="../../icons/icon48.png" alt="FocusFeed" />
+        <div>
+          <h1>FocusFeed</h1>
+          <p>YouTube Interest Studio</p>
+        </div>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-heading">
+          <span>Your Focus Profiles</span>
+          <button class="mini-btn" id="new-profile-btn">+ New</button>
+        </div>
+        <div class="profile-nav" id="profile-nav"></div>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-heading"><span>Quick Templates</span></div>
+        <div class="template-list" id="template-list"></div>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-heading"><span>Intelligence & Backup</span></div>
+        <button class="nav-item" id="nav-ai-btn">✨ AI Relevance Curator</button>
+        <div class="backup-row">
+          <button class="mini-btn" id="export-btn">Export JSON</button>
+          <button class="mini-btn" id="import-btn">Import JSON</button>
+          <input type="file" id="import-file" accept=".json" hidden />
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-panel">
+      <div class="card hidden" id="options-perm-banner" style="border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.12);display:none;align-items:center;justify-content:space-between;gap:12px;">
+        <div>
+          <strong>Action needed for Zen / Firefox:</strong> Allow FocusFeed to access <code>youtube.com</code> so it can replace your homepage feed and filter sidebar recommendations.
+        </div>
+        <button class="btn primary" id="options-grant-perm-btn" style="flex-shrink:0;">Grant YouTube Access</button>
+      </div>
+
+      <!-- PROFILE EDITOR VIEW -->
+      <section id="profile-editor-view" class="panel-view">
+        <div class="view-header">
+          <div>
+            <h2 id="editor-heading">Edit Focus Profile</h2>
+            <p class="subtitle">Control exactly what appears on your YouTube homepage and sidebar — without altering your account history.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn secondary" id="activate-profile-btn">Set as Active</button>
+            <button class="btn primary" id="save-profile-btn">Save Profile</button>
+          </div>
+        </div>
+
+        <div class="card ai-quick-card" id="ai-generator-box">
+          <div class="card-title-row">
+            <h3>✨ Generate Interests From Your Goal (AI Helper)</h3>
+            <span class="pill" id="ai-helper-status">Configure API key in AI Curator tab</span>
+          </div>
+          <div class="inline-row">
+            <input type="text" id="ai-goal-prompt" placeholder="e.g. I'm going into B2B sales, digital marketing, and scaling D2C brands..." />
+            <button class="btn secondary" id="ai-generate-btn">Auto-Fill Profile</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Identity & Mission</h3>
+          <div class="grid-3">
+            <div class="field col-span-2">
+              <label for="prof-name">Profile Name</label>
+              <input type="text" id="prof-name" placeholder="e.g. Sales, Digital Marketing & D2C" />
+            </div>
+            <div class="field-pair">
+              <div class="field">
+                <label for="prof-emoji">Icon</label>
+                <input type="text" id="prof-emoji" maxlength="4" placeholder="🚀" />
+              </div>
+              <div class="field">
+                <label for="prof-color">Accent</label>
+                <input type="color" id="prof-color" value="#ef4444" />
+              </div>
+            </div>
+          </div>
+          <div class="field" style="margin-top:12px;">
+            <label for="prof-goal">Focus Goal / Instructions (used for smart scoring & optional AI filtering)</label>
+            <textarea id="prof-goal" rows="3" placeholder="Describe what you want to learn and what should strictly be excluded..."></textarea>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Interest Topics & Favorite Channels</h3>
+          <div class="field">
+            <label>Interest Topics <span class="hint">(Press Enter to add — these generate your homepage feed & approve sidebar videos)</span></label>
+            <div class="tag-editor" id="topics-editor"></div>
+          </div>
+
+          <div class="field" style="margin-top:14px;">
+            <label>High-Signal Search Modifiers <span class="hint">(Paired with your topics to surface practitioner content instead of fluff)</span></label>
+            <div class="tag-editor" id="modifiers-editor"></div>
+          </div>
+
+          <div class="field" style="margin-top:14px;">
+            <label>Pinned Favorite Channels <span class="hint">(Optional — enter @handles like @AlexHormozi, YouTube channel URLs, or channel names)</span></label>
+            <div class="tag-editor" id="pinned-editor"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Strictness & Distraction Shield</h3>
+          <div class="grid-2">
+            <div class="field">
+              <label for="prof-strictness">Relevance Strictness</label>
+              <select id="prof-strictness">
+                <option value="balanced">Balanced — broader topic discovery</option>
+                <option value="strict">Strict (Recommended) — drop anything off-topic</option>
+                <option value="zen">Deep Focus — strictest matching threshold</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="prof-freshness">Feed Freshness Window</label>
+              <select id="prof-freshness">
+                <option value="any">Any time (highest quality classics + new)</option>
+                <option value="year">Past Year (Recommended)</option>
+                <option value="month">Past Month</option>
+                <option value="week">Past Week (latest uploads)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="prof-sidebar">Watch Page Sidebar Behavior</label>
+              <select id="prof-sidebar">
+                <option value="filter_and_fill">Filter off-topic + Fill with On-Topic Next Up</option>
+                <option value="filter_only">Filter off-topic only</option>
+                <option value="hide_all">Hide entire sidebar (Zen Watch Mode)</option>
+              </select>
+            </div>
+            <div class="field-pair">
+              <div class="field">
+                <label for="prof-min-min">Min Length (min)</label>
+                <input type="number" id="prof-min-min" min="0" max="180" step="1" />
+              </div>
+              <div class="field">
+                <label for="prof-max-min">Max Length (0=any)</label>
+                <input type="number" id="prof-max-min" min="0" max="600" step="5" />
+              </div>
+            </div>
+          </div>
+
+          <div class="checkbox-row">
+            <label class="checkbox-item">
+              <input type="checkbox" id="prof-hide-shorts" />
+              <span>Hide YouTube Shorts everywhere</span>
+            </label>
+            <label class="checkbox-item">
+              <input type="checkbox" id="prof-hide-endscreens" />
+              <span>Hide end-screen video cards</span>
+            </label>
+            <label class="checkbox-item">
+              <input type="checkbox" id="prof-hide-comments" />
+              <span>Hide comments on watch pages</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Exclusions & Blocklist</h3>
+          <div class="field">
+            <label>Blocked Keywords <span class="hint">(Videos with any of these words in title/channel are dropped immediately)</span></label>
+            <div class="tag-editor" id="blocked-kw-editor"></div>
+          </div>
+          <div class="field" style="margin-top:14px;">
+            <label>Blocked Channels <span class="hint">(You can also block channels in 1 click directly on YouTube video cards)</span></label>
+            <div class="tag-editor" id="blocked-ch-editor"></div>
+          </div>
+        </div>
+
+        <div class="danger-row">
+          <button class="btn secondary" id="duplicate-profile-btn">Duplicate Profile</button>
+          <button class="btn danger" id="delete-profile-btn">Delete Profile</button>
+        </div>
+      </section>
+
+      <!-- AI CURATOR VIEW -->
+      <section id="ai-settings-view" class="panel-view hidden">
+        <div class="view-header">
+          <div>
+            <h2>✨ AI Relevance Curator (Optional)</h2>
+            <p class="subtitle">Optionally connect Gemini, OpenAI, or local Ollama to strictly read and score every candidate video against your mission statement. Scores are cached locally.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn secondary" id="test-ai-btn">Test Connection</button>
+            <button class="btn primary" id="save-ai-btn">Save AI Settings</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <label class="checkbox-item big-toggle">
+            <input type="checkbox" id="ai-enabled" />
+            <span><strong>Enable AI Relevance Scoring</strong> — strictly filters out clickbait, fluff, and tangential videos beyond keyword matching</span>
+          </label>
+
+          <div class="grid-2" style="margin-top:18px;">
+            <div class="field">
+              <label for="ai-provider">AI Provider</label>
+              <select id="ai-provider">
+                <option value="gemini">Google Gemini API (Recommended — fast & generous free tier)</option>
+                <option value="openai">OpenAI API</option>
+                <option value="ollama">Ollama (Local — private & free)</option>
+                <option value="custom">Custom OpenAI-Compatible Endpoint</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="ai-model">Model Name</label>
+              <input type="text" id="ai-model" placeholder="gemini-2.5-flash" />
+            </div>
+            <div class="field">
+              <label for="ai-apikey">API Key <span class="hint">(Stored locally in your browser only)</span></label>
+              <input type="password" id="ai-apikey" placeholder="Paste API key (optional for Ollama)" />
+            </div>
+            <div class="field" id="ai-baseurl-wrap">
+              <label for="ai-baseurl">Base URL <span class="hint">(Only for Ollama or Custom provider)</span></label>
+              <input type="text" id="ai-baseurl" placeholder="http://localhost:11434" />
+            </div>
+          </div>
+
+          <div class="field" style="margin-top:16px;">
+            <label for="ai-min-score">Minimum AI Relevance Score to Show: <strong id="ai-min-score-val">62</strong>/100</label>
+            <input type="range" id="ai-min-score" min="35" max="90" step="1" value="62" />
+            <div class="range-labels">
+              <span>35 (Broad)</span>
+              <span>62 (Strict — Recommended)</span>
+              <span>90 (Ultra-Strict)</span>
+            </div>
+          </div>
+
+          <div id="ai-test-result" class="test-result hidden"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="studio-toast" class="toast"></div>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

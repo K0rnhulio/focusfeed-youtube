@@ -1,0 +1,366 @@
+/**
+ * Smart Hybrid Local Relevance Engine (zero API keys required, works standalone
+ * and also pairs with the optional AI Relevance Curator).
+ */
+
+const STOP_WORDS = new Set([
+  'a', 'an', 'the', 'and', 'or', 'but', 'for', 'of', 'to', 'in', 'on', 'at', 'by',
+  'with', 'from', 'as', 'is', 'are', 'was', 'were', 'be', 'been', 'into', 'how',
+  'what', 'why', 'when', 'your', 'my', 'our', 'their', 'this', 'that', 'these',
+  'those', 'about', 'best', 'top', 'new', 'using', 'make', 'get', 'more', 'vs',
+  '&', '-', '|', '/'
+]);
+
+/**
+ * Built-in domain synonym / semantic cluster dictionary so broad user interests
+ * (like "Sales", "Digital Marketing", "D2C Brands") also recognize adjacent
+ * high-signal practitioner terminology automatically.
+ */
+const SEMANTIC_CLUSTERS = {
+  sales: [
+    'closing', 'cold call', 'cold email', 'outbound', 'b2b', 'b2c', 'prospecting',
+    'objection', 'discovery call', 'pipeline', 'sdr', 'ae', 'account executive',
+    'negotiation', 'pitch', 'deal', 'revenue', 'sales script', 'follow up', 'crm',
+    'high ticket', 'consultative', 'offer'
+  ],
+  'digital marketing': [
+    'performance marketing', 'meta ads', 'facebook ads', 'google ads', 'tiktok ads',
+    'seo', 'copywriting', 'funnel', 'landing page', 'conversion', 'cro', 'roas',
+    'cac', 'ltv', 'email marketing', 'klaviyo', 'retention', 'paid social',
+    'media buying', 'ad creative', 'ugc', 'lead generation', 'growth marketing',
+    'marketing strategy', 'content marketing', 'analytics', 'attribution'
+  ],
+  marketing: [
+    'branding', 'positioning', 'copywriting', 'ads', 'funnel', 'growth',
+    'acquisition', 'retention', 'conversion', 'campaign', 'audience', 'messaging',
+    'go to market', 'gtm', 'demand gen'
+  ],
+  d2c: [
+    'direct to consumer', 'dtc', 'shopify', 'ecommerce', 'e-commerce', 'brand',
+    'aov', 'roas', 'ltv', 'cac', 'retention', 'packaging', 'supply chain',
+    'product launch', 'meta ads', 'ugc', 'klaviyo', 'store', 'founder', 'cpg',
+    'consumer brand', 'merchandising', 'subscription'
+  ],
+  dtc: [
+    'd2c', 'direct to consumer', 'shopify', 'ecommerce', 'consumer brand',
+    'aov', 'roas', 'ltv', 'cac', 'klaviyo', 'meta ads'
+  ],
+  ecommerce: [
+    'shopify', 'd2c', 'dtc', 'cro', 'aov', 'conversion rate', 'online store',
+    'product page', 'checkout', 'retention', 'meta ads', 'google shopping'
+  ],
+  ai: [
+    'llm', 'agent', 'agents', 'prompt', 'rag', 'transformer', 'machine learning',
+    'neural', 'openai', 'gemini', 'claude', 'fine tuning', 'inference', 'mcp'
+  ],
+  fitness: [
+    'hypertrophy', 'workout', 'training', 'muscle', 'strength', 'protein',
+    'macros', 'calories', 'cardio', 'mobility', 'recovery', 'squat', 'bench', 'deadlift'
+  ],
+  finance: [
+    'investing', 'valuation', 'cash flow', 'balance sheet', 'stocks', 'etf',
+    'compounding', 'accounting', 'unit economics', 'margin', 'ebitda'
+  ]
+};
+
+export function normalizeText(str) {
+  return (str || '')
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9\s@+]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function tokenize(str) {
+  return normalizeText(str)
+    .split(' ')
+    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+}
+
+/**
+ * Normalizes a channel identifier (e.g. "@AlexHormozi", "https://youtube.com/@AlexHormozi", "Alex Hormozi")
+ * into comparable forms.
+ */
+export function normalizeChannelRef(ref) {
+  const raw = (ref || '').trim();
+  if (!raw) return '';
+  const handleMatch = raw.match(/@([a-zA-Z0-9._-]+)/);
+  if (handleMatch) return `@${handleMatch[1].toLowerCase()}`;
+  return normalizeText(raw);
+}
+
+export function isChannelMatch(video, channelList = []) {
+  if (!channelList || channelList.length === 0) return false;
+  const vName = normalizeText(video.channelName || '');
+  const vUrl = (video.channelUrl || '').toLowerCase();
+  const vHandleMatch = vUrl.match(/@([a-zA-Z0-9._-]+)/);
+  const vHandle = vHandleMatch ? `@${vHandleMatch[1].toLowerCase()}` : '';
+
+  for (const raw of channelList) {
+    const target = normalizeChannelRef(raw);
+    if (!target) continue;
+    if (target.startsWith('@')) {
+      if (vHandle && vHandle === target) return true;
+      if (vUrl.includes(target)) return true;
+      // Fallback: compare handle without @ against collapsed channel name
+      const stripped = target.slice(1).replace(/[^a-z0-9]/g, '');
+      const collapsedName = vName.replace(/\s+/g, '');
+      if (stripped.length >= 3 && collapsedName.includes(stripped)) return true;
+    } else {
+      if (vName === target || vName.includes(target)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Builds an expanded matching vocabulary from a Focus Profile's topics & goal.
+ */
+export function buildProfileVocabulary(profile) {
+  const exactPhrases = [];
+  const topicKeywords = new Set();
+  const expandedTerms = new Set();
+  const goalKeywords = new Set();
+
+  for (const topic of profile.topics || []) {
+    const norm = normalizeText(topic);
+    if (!norm) continue;
+    exactPhrases.push({ phrase: norm, label: topic });
+
+    // Also split compound topics on "&", ",", "and"
+    const subParts = topic.split(/[&,/|]+/).map((s) => normalizeText(s)).filter(Boolean);
+    for (const sp of subParts) {
+      if (sp.length >= 2) exactPhrases.push({ phrase: sp, label: topic });
+    }
+
+    const tokens = tokenize(topic);
+    for (const t of tokens) topicKeywords.add(t);
+
+    // Pull in semantic clusters if any cluster key matches the topic
+    for (const [clusterKey, synonyms] of Object.entries(SEMANTIC_CLUSTERS)) {
+      if (norm.includes(clusterKey) || tokens.includes(clusterKey)) {
+        for (const syn of synonyms) expandedTerms.add(syn);
+      }
+    }
+  }
+
+  for (const w of tokenize(profile.goal || '')) {
+    if (w.length >= 3) goalKeywords.add(w);
+  }
+
+  const blockedPhrases = (profile.blockedKeywords || [])
+    .map((k) => normalizeText(k))
+    .filter(Boolean);
+
+  return {
+    exactPhrases,
+    topicKeywords: [...topicKeywords],
+    expandedTerms: [...expandedTerms],
+    goalKeywords: [...goalKeywords],
+    blockedPhrases
+  };
+}
+
+function containsWholePhrase(haystack, phrase) {
+  if (!phrase || !haystack) return false;
+  // Pad with spaces so short terms like "ad" or "d2c" match whole tokens, not inside unrelated words
+  return ` ${haystack} `.includes(` ${phrase} `);
+}
+
+/**
+ * Scores a single video against a Focus Profile.
+ * Returns { allowed, score (0-100), matchedTopics, isPinnedChannel, blockReason }.
+ */
+export function scoreVideoAgainstProfile(video, profile, vocab = null) {
+  if (!profile) {
+    return { allowed: true, score: 100, matchedTopics: [], isPinnedChannel: false, blockReason: null };
+  }
+
+  const v = vocab || buildProfileVocabulary(profile);
+  const normTitle = normalizeText(video.title || '');
+  const normChannel = normalizeText(video.channelName || '');
+  const normSnippet = normalizeText(video.snippet || '');
+  const combined = `${normTitle} ${normChannel} ${normSnippet}`.trim();
+
+  // 1. Hard block: Blocked Channel
+  if (isChannelMatch(video, profile.blockedChannels)) {
+    return { allowed: false, score: 0, matchedTopics: [], isPinnedChannel: false, blockReason: 'Blocked channel' };
+  }
+
+  // 2. Hard block: Shorts (when enabled)
+  if (profile.hideShorts && video.isShort) {
+    return { allowed: false, score: 0, matchedTopics: [], isPinnedChannel: false, blockReason: 'Shorts hidden' };
+  }
+
+  // 3. Hard block: Duration bounds (only if durationSec is known)
+  if (typeof video.durationSec === 'number' && video.durationSec > 0) {
+    if (profile.minDurationSec > 0 && video.durationSec < profile.minDurationSec) {
+      return {
+        allowed: false,
+        score: 0,
+        matchedTopics: [],
+        isPinnedChannel: false,
+        blockReason: `Too short (< ${Math.round(profile.minDurationSec / 60)}m)`
+      };
+    }
+    if (profile.maxDurationSec > 0 && video.durationSec > profile.maxDurationSec) {
+      return {
+        allowed: false,
+        score: 0,
+        matchedTopics: [],
+        isPinnedChannel: false,
+        blockReason: `Too long (> ${Math.round(profile.maxDurationSec / 60)}m)`
+      };
+    }
+  }
+
+  // 4. Hard block: Blocked keywords in title or channel
+  const titleAndChannel = `${normTitle} ${normChannel}`;
+  for (const bad of v.blockedPhrases) {
+    if (containsWholePhrase(titleAndChannel, bad)) {
+      return {
+        allowed: false,
+        score: 0,
+        matchedTopics: [],
+        isPinnedChannel: false,
+        blockReason: `Blocked keyword: "${bad}"`
+      };
+    }
+  }
+
+  // 5. Pinned Favorite Channel boost
+  const isPinned = isChannelMatch(video, profile.pinnedChannels);
+
+  // 6. Topic phrase & keyword scoring
+  let score = 0;
+  const matchedTopicsSet = new Set();
+
+  // Exact topic phrase matches (highest signal)
+  for (const { phrase, label } of v.exactPhrases) {
+    if (containsWholePhrase(normTitle, phrase)) {
+      score += 46;
+      matchedTopicsSet.add(label);
+    } else if (containsWholePhrase(normChannel, phrase)) {
+      score += 28;
+      matchedTopicsSet.add(label);
+    } else if (containsWholePhrase(normSnippet, phrase)) {
+      score += 20;
+      matchedTopicsSet.add(label);
+    }
+  }
+
+  // Individual topic token matches
+  let topicTokenHits = 0;
+  for (const token of v.topicKeywords) {
+    if (containsWholePhrase(normTitle, token)) {
+      score += 18;
+      topicTokenHits++;
+    } else if (containsWholePhrase(combined, token)) {
+      score += 9;
+      topicTokenHits++;
+    }
+  }
+
+  // Semantic cluster / practitioner terminology matches
+  let semanticHits = 0;
+  for (const term of v.expandedTerms) {
+    if (containsWholePhrase(normTitle, term)) {
+      score += 16;
+      semanticHits++;
+    } else if (containsWholePhrase(normSnippet, term)) {
+      score += 8;
+      semanticHits++;
+    }
+  }
+
+  // Goal statement token matches (small nudge)
+  let goalHits = 0;
+  for (const gw of v.goalKeywords) {
+    if (containsWholePhrase(normTitle, gw)) {
+      goalHits++;
+    }
+  }
+  score += Math.min(goalHits * 5, 15);
+
+  // If fetched specifically for a topic query (tagged by feed-engine), give provenance credit
+  // while still verifying content isn't off-topic noise
+  if (video.sourceTopic && matchedTopicsSet.size === 0 && (topicTokenHits > 0 || semanticHits > 0)) {
+    matchedTopicsSet.add(video.sourceTopic);
+    score += 14;
+  } else if (video.sourceTopic && matchedTopicsSet.size === 0) {
+    // Came from a topic search directly, small baseline credit
+    score += 10;
+  }
+
+  if (isPinned) {
+    score = Math.max(score + 38, 82);
+  }
+
+  // Quality/signal adjustments: reward longer educational videos slightly, nudge fresh content
+  if (typeof video.durationSec === 'number') {
+    if (video.durationSec >= 480 && video.durationSec <= 3600) score += 6; // 8-60 min sweet spot
+  }
+  if (typeof video.ageDays === 'number' && video.ageDays <= 45) {
+    score += 5;
+  }
+
+  // Slight clickbait penalty for ALL-CAPS shouting titles (>65% uppercase letters)
+  const rawLetters = (video.title || '').replace(/[^a-zA-Z]/g, '');
+  if (rawLetters.length >= 15) {
+    const upperCount = (rawLetters.match(/[A-Z]/g) || []).length;
+    if (upperCount / rawLetters.length > 0.72) {
+      score -= 8;
+    }
+  }
+
+  // Clamp 0..100
+  score = Math.max(0, Math.min(100, Math.round(score)));
+
+  // Strictness threshold
+  let threshold = 22;
+  if (profile.strictness === 'strict') threshold = 32;
+  else if (profile.strictness === 'zen') threshold = 40;
+  else if (profile.strictness === 'balanced') threshold = 18;
+
+  // If profile has NO topics & NO pinned channels yet, allow everything not explicitly blocked
+  const hasCriteria =
+    (profile.topics && profile.topics.length > 0) ||
+    (profile.pinnedChannels && profile.pinnedChannels.length > 0);
+
+  const allowed = !hasCriteria || isPinned || score >= threshold;
+
+  return {
+    allowed,
+    score,
+    matchedTopics: [...matchedTopicsSet],
+    isPinnedChannel: isPinned,
+    blockReason: allowed ? null : `Off-topic (${score}% relevance)`
+  };
+}
+
+/**
+ * Generates clean, high-signal YouTube search queries from a Focus Profile's topics.
+ */
+export function buildSearchQueriesForProfile(profile) {
+  const topics = (profile.topics || []).map((t) => t.trim()).filter(Boolean);
+  const modifiers = (profile.queryModifiers || []).map((m) => m.trim()).filter(Boolean);
+  const queries = [];
+
+  for (let i = 0; i < topics.length; i++) {
+    const topic = topics[i];
+    // Clean primary query
+    queries.push({ query: topic, topic });
+
+    // Add one high-signal practitioner modifier per topic (rotated across modifiers)
+    if (modifiers.length > 0) {
+      const mod = modifiers[i % modifiers.length];
+      if (!normalizeText(topic).includes(normalizeText(mod))) {
+        queries.push({ query: `${topic} ${mod}`, topic });
+      }
+    }
+  }
+
+  // Cap total search queries per refresh so it's fast (< 2-3 seconds in parallel)
+  return queries.slice(0, 10);
+}
