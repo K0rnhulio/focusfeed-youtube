@@ -45,3 +45,30 @@ export async function requestYouTubeHostPermission() {
     return false;
   }
 }
+
+export async function requestAiHostPermissions(provider) {
+  if (!ext?.permissions?.request) return true;
+  let origins = [];
+  if (provider === 'vertex') {
+    origins = [
+      'https://aiplatform.googleapis.com/*',
+      'https://*-aiplatform.googleapis.com/*',
+      'https://oauth2.googleapis.com/*'
+    ];
+  } else if (provider === 'gemini') {
+    origins = ['https://generativelanguage.googleapis.com/*'];
+  } else if (provider === 'openai') {
+    origins = ['https://api.openai.com/*'];
+  } else if (provider === 'ollama') {
+    origins = ['http://localhost/*', 'http://127.0.0.1/*'];
+  } else {
+    return true;
+  }
+  try {
+    const already = await ext.permissions.contains({ origins });
+    if (already) return true;
+    return await ext.permissions.request({ origins });
+  } catch {
+    return true;
+  }
+}

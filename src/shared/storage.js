@@ -65,7 +65,9 @@ export function computeProfileSignature(profile, aiConfig) {
     hideShorts: profile.hideShorts,
     goal: profile.goal || '',
     aiEnabled: !!aiConfig?.enabled,
+    aiProvider: aiConfig?.enabled ? aiConfig.provider : '',
     aiModel: aiConfig?.enabled ? aiConfig.model : '',
+    vertexLocation: aiConfig?.enabled ? aiConfig.vertexLocation || '' : '',
     minAiScore: aiConfig?.enabled ? aiConfig.minAiScore : 0
   };
   const str = JSON.stringify(payload);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -6,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { PROFILE_TEMPLATES } from '../src/shared/defaults.js';
+import { buildVertexEndpoint, createServiceAccountJwt } from '../src/background/ai-curator.js';
 import {
   extractYtInitialData,
   parseDurationToSeconds,
@@ -244,6 +246,90 @@ await test('buildSearchQueriesForProfile produces clean deduplicated queries', (
   assert.ok(queries.length >= 6 && queries.length <= 10);
   assert.ok(queries.some((q) => q.query.toLowerCase().includes('sales')));
   assert.ok(queries.some((q) => q.query.toLowerCase().includes('d2c')));
+});
+
+await test('Vertex AI endpoint builder supports Express API Key, Global, Regional, and Model Garden OpenAI endpoints', () => {
+  const express = buildVertexEndpoint({
+    authMode: 'api_key',
+    projectId: '',
+    location: 'global',
+    model: 'gemini-2.5-pro'
+  });
+  assert.equal(express.mode, 'gemini');
+  assert.equal(
+    express.url,
+    'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-pro:generateContent'
+  );
+
+  const globalProj = buildVertexEndpoint({
+    authMode: 'service_account',
+    projectId: 'my-proj',
+    location: 'global',
+    model: 'gemini-3-pro-preview'
+  });
+  assert.equal(globalProj.mode, 'gemini');
+  assert.equal(
+    globalProj.url,
+    'https://aiplatform.googleapis.com/v1/projects/my-proj/locations/global/publishers/google/models/gemini-3-pro-preview:generateContent'
+  );
+
+  const regional = buildVertexEndpoint({
+    authMode: 'service_account',
+    projectId: 'my-proj',
+    location: 'us-central1',
+    model: 'gemini-2.5-flash'
+  });
+  assert.equal(regional.mode, 'gemini');
+  assert.equal(
+    regional.url,
+    'https://us-central1-aiplatform.googleapis.com/v1/projects/my-proj/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent'
+  );
+
+  const partner = buildVertexEndpoint({
+    authMode: 'service_account',
+    projectId: 'my-proj',
+    location: 'us-central1',
+    model: 'meta/llama-3.3-70b-instruct-maas'
+  });
+  assert.equal(partner.mode, 'openai_compat');
+  assert.equal(
+    partner.url,
+    'https://us-central1-aiplatform.googleapis.com/v1beta1/projects/my-proj/locations/us-central1/endpoints/openapi/chat/completions'
+  );
+});
+
+await test('Vertex AI Service Account RS256 JWT signer creates cryptographically valid Google OAuth2 assertions', async () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  });
+
+  const jwt = await createServiceAccountJwt(
+    {
+      client_email: 'focusfeed-test@my-proj.iam.gserviceaccount.com',
+      private_key: privateKey,
+      token_uri: 'https://oauth2.googleapis.com/token'
+    },
+    1700000000
+  );
+
+  const parts = jwt.split('.');
+  assert.equal(parts.length, 3);
+  const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+  const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  assert.equal(header.alg, 'RS256');
+  assert.equal(claims.iss, 'focusfeed-test@my-proj.iam.gserviceaccount.com');
+  assert.equal(claims.scope, 'https://www.googleapis.com/auth/cloud-platform');
+  assert.equal(claims.exp - claims.iat, 3600);
+
+  const verified = crypto.verify(
+    'RSA-SHA256',
+    Buffer.from(`${parts[0]}.${parts[1]}`),
+    publicKey,
+    Buffer.from(parts[2], 'base64url')
+  );
+  assert.equal(verified, true);
 });
 
 // 4. Live YouTube smoke test (verifies both search videoRenderer & channel lockupViewModel)

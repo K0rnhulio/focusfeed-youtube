@@ -99,9 +99,13 @@ function render() {
   // Stats
   document.getElementById('stat-blocked').textContent = state.stats?.blockedToday || 0;
   document.getElementById('stat-queue').textContent = (state.queue || []).length;
-  document.getElementById('stat-ai').textContent = state.ai?.enabled ? 'On' : 'Off';
+  document.getElementById('stat-ai').textContent = state.ai?.enabled
+    ? state.ai.provider === 'vertex'
+      ? 'Vertex'
+      : 'On'
+    : 'Off';
   document.getElementById('mode-badge').textContent = state.ai?.enabled
-    ? `✨ AI + Hybrid`
+    ? `✨ ${state.ai.provider === 'vertex' ? 'Vertex AI' : 'AI'} + Hybrid`
     : `Hybrid • ${active?.strictness || 'strict'}`;
 }
 

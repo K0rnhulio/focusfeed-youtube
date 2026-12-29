@@ -1,9 +1,17 @@
 /**
- * Optional AI Relevance Curator & AI Profile Generator.
- * Supports Google Gemini API, OpenAI API, and Ollama / OpenAI-compatible endpoints.
+ * AI Relevance Curator & AI Profile Generator.
+ * Supports:
+ *  - Google Vertex AI (Express API Key, GCP Service Account JSON with auto OAuth2 JWT, or OAuth Bearer Token)
+ *    - Works with Gemini models (global & regional endpoints) AND Vertex Model Garden OpenAI-compatible models (publisher/model)
+ *  - Google AI Studio (Gemini API)
+ *  - OpenAI API
+ *  - Ollama (Local) & Custom OpenAI-compatible endpoints
  */
 
 import { getAiCache, setAiCache } from '../shared/storage.js';
+
+// In-memory OAuth2 access token cache for GCP Service Accounts (auto-refreshed before expiry)
+const serviceAccountTokenCache = new Map();
 
 function hashStr(s) {
   let h = 5381;
@@ -13,13 +21,164 @@ function hashStr(s) {
   return h.toString(36);
 }
 
+function bytesToBase64Url(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function strToBase64Url(str) {
+  return bytesToBase64Url(new TextEncoder().encode(str));
+}
+
+function pemToArrayBuffer(pem) {
+  const b64 = String(pem || '')
+    .replace(/-----BEGIN [A-Z ]+-----/g, '')
+    .replace(/-----END [A-Z ]+-----/g, '')
+    .replace(/\s+/g, '');
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+/**
+ * Mints an RS256-signed JWT assertion for Google Cloud OAuth2 using Web Crypto API.
+ */
+export async function createServiceAccountJwt(sa, nowSec = Math.floor(Date.now() / 1000)) {
+  if (!sa?.client_email || !sa?.private_key) {
+    throw new Error('Service Account JSON must contain "client_email" and "private_key".');
+  }
+  const tokenUri = sa.token_uri || 'https://oauth2.googleapis.com/token';
+  const header = strToBase64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const payload = strToBase64Url(
+    JSON.stringify({
+      iss: sa.client_email,
+      scope: 'https://www.googleapis.com/auth/cloud-platform',
+      aud: tokenUri,
+      iat: nowSec,
+      exp: nowSec + 3600
+    })
+  );
+  const signingInput = `${header}.${payload}`;
+  const keyBuf = pemToArrayBuffer(sa.private_key);
+  const cryptoKey = await crypto.subtle.importKey(
+    'pkcs8',
+    keyBuf,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5',
+    cryptoKey,
+    new TextEncoder().encode(signingInput)
+  );
+  const sig = bytesToBase64Url(new Uint8Array(sigBuf));
+  return `${signingInput}.${sig}`;
+}
+
+async function getServiceAccountAccessToken(serviceAccountJson) {
+  let sa;
+  try {
+    sa = typeof serviceAccountJson === 'string' ? JSON.parse(serviceAccountJson) : serviceAccountJson;
+  } catch {
+    throw new Error('Invalid GCP Service Account JSON.');
+  }
+
+  const cacheKey = `${sa.client_email}:${sa.private_key_id || ''}`;
+  const cached = serviceAccountTokenCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt - 120_000) {
+    return { token: cached.token, projectId: sa.project_id || '' };
+  }
+
+  const jwt = await createServiceAccountJwt(sa);
+  const tokenUri = sa.token_uri || 'https://oauth2.googleapis.com/token';
+  const res = await fetch(tokenUri, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: jwt
+    })
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Google OAuth2 token exchange failed (${res.status}): ${errText.slice(0, 180)}`);
+  }
+
+  const data = await res.json();
+  if (!data?.access_token) {
+    throw new Error('Google OAuth2 response did not include an access_token.');
+  }
+
+  const ttlMs = (Number(data.expires_in) || 3600) * 1000;
+  serviceAccountTokenCache.set(cacheKey, {
+    token: data.access_token,
+    expiresAt: Date.now() + ttlMs
+  });
+
+  return { token: data.access_token, projectId: sa.project_id || '' };
+}
+
+/**
+ * Computes the exact Vertex AI REST endpoint for Express API Key, Global, Regional,
+ * or Model Garden OpenAI-compatible partner models (e.g. `meta/llama-3.3-70b-instruct-maas`).
+ */
+export function buildVertexEndpoint({ authMode, projectId, location, model }) {
+  const cleanModel = (model || 'gemini-2.5-flash').trim();
+  const cleanLocation = (location || 'global').trim() || 'global';
+  const cleanProject = (projectId || '').trim();
+  const host =
+    cleanLocation === 'global'
+      ? 'https://aiplatform.googleapis.com'
+      : `https://${cleanLocation}-aiplatform.googleapis.com`;
+
+  // Vertex AI Express Mode (API key on project-less global publisher endpoint)
+  if (authMode === 'api_key' && !cleanProject) {
+    const modelName = cleanModel.includes('/') ? cleanModel.split('/').pop() : cleanModel;
+    return {
+      mode: 'gemini',
+      url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(
+        modelName
+      )}:generateContent`
+    };
+  }
+
+  if (!cleanProject) {
+    throw new Error(
+      'Vertex AI Project ID is required (or switch Auth Mode to "Vertex AI API Key (Express)").'
+    );
+  }
+
+  // Partner / OpenAI-compatible Model Garden model (e.g. "meta/llama-3.3-70b-instruct-maas", "deepseek-ai/...")
+  if (cleanModel.includes('/') && !cleanModel.startsWith('google/')) {
+    return {
+      mode: 'openai_compat',
+      modelId: cleanModel,
+      url: `${host}/v1beta1/projects/${encodeURIComponent(
+        cleanProject
+      )}/locations/${encodeURIComponent(cleanLocation)}/endpoints/openapi/chat/completions`
+    };
+  }
+
+  // Native Google Gemini model on Vertex AI (global or regional)
+  const geminiModel = cleanModel.startsWith('google/') ? cleanModel.slice('google/'.length) : cleanModel;
+  return {
+    mode: 'gemini',
+    url: `${host}/v1/projects/${encodeURIComponent(cleanProject)}/locations/${encodeURIComponent(
+      cleanLocation
+    )}/publishers/google/models/${encodeURIComponent(geminiModel)}:generateContent`
+  };
+}
+
 function extractJsonObject(text) {
   if (!text) return null;
   const trimmed = text.trim();
   try {
     return JSON.parse(trimmed);
   } catch {
-    // Strip markdown code fences if present
     const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
     if (fence) {
       try {
@@ -41,8 +200,90 @@ function extractJsonObject(text) {
   return null;
 }
 
+async function callVertexJson(aiConfig, systemPrompt, userPrompt) {
+  const authMode = aiConfig.vertexAuthMode || 'api_key';
+  let projectId = (aiConfig.vertexProjectId || '').trim();
+  const location = (aiConfig.vertexLocation || 'global').trim() || 'global';
+  const model = (aiConfig.model || 'gemini-2.5-flash').trim();
+
+  const headers = { 'Content-Type': 'application/json' };
+
+  if (authMode === 'service_account') {
+    if (!(aiConfig.vertexServiceAccountJson || '').trim()) {
+      throw new Error('Paste or upload your GCP Service Account JSON key.');
+    }
+    const auth = await getServiceAccountAccessToken(aiConfig.vertexServiceAccountJson);
+    headers.Authorization = `Bearer ${auth.token}`;
+    if (!projectId && auth.projectId) projectId = auth.projectId;
+  } else if (authMode === 'bearer_token') {
+    const token = (aiConfig.apiKey || '').trim().replace(/^Bearer\s+/i, '');
+    if (!token) throw new Error('Vertex AI OAuth Bearer token is missing.');
+    headers.Authorization = `Bearer ${token}`;
+  } else {
+    // Vertex AI Express API Key
+    const apiKey = (aiConfig.apiKey || '').trim();
+    if (!apiKey) throw new Error('Vertex AI API key is missing.');
+    headers['x-goog-api-key'] = apiKey;
+  }
+
+  const endpoint = buildVertexEndpoint({ authMode, projectId, location, model });
+
+  if (endpoint.mode === 'openai_compat') {
+    const res = await fetch(endpoint.url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: endpoint.modelId,
+        temperature: 0.15,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt }
+        ]
+      })
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Vertex AI Model Garden error (${res.status}): ${errText.slice(0, 220)}`);
+    }
+    const data = await res.json();
+    const text = data?.choices?.[0]?.message?.content || '';
+    const parsed = extractJsonObject(text);
+    if (!parsed) throw new Error('Could not parse JSON from Vertex AI response.');
+    return parsed;
+  }
+
+  // Native Vertex AI Gemini generateContent payload
+  const res = await fetch(endpoint.url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      systemInstruction: { role: 'system', parts: [{ text: systemPrompt }] },
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      generationConfig: {
+        temperature: 0.15,
+        responseMimeType: 'application/json'
+      }
+    })
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Vertex AI error (${res.status}): ${errText.slice(0, 220)}`);
+  }
+
+  const data = await res.json();
+  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  const parsed = extractJsonObject(text);
+  if (!parsed) throw new Error('Could not parse JSON from Vertex AI response.');
+  return parsed;
+}
+
 async function callLlmJson(aiConfig, systemPrompt, userPrompt) {
-  const provider = aiConfig.provider || 'gemini';
+  const provider = aiConfig.provider || 'vertex';
+
+  if (provider === 'vertex') {
+    return callVertexJson(aiConfig, systemPrompt, userPrompt);
+  }
 
   if (provider === 'gemini') {
     const apiKey = (aiConfig.apiKey || '').trim();
@@ -139,7 +380,9 @@ export async function scoreVideosWithAi(videos, profile, aiConfig) {
     return { scores: {}, warning: null, usedAi: false };
   }
 
-  const goalKey = hashStr(`${profile.id}|${profile.name}|${profile.goal}|${(profile.topics || []).join(',')}`);
+  const goalKey = hashStr(
+    `${profile.id}|${profile.name}|${profile.goal}|${(profile.topics || []).join(',')}|${aiConfig.provider}|${aiConfig.model}`
+  );
   const cache = await getAiCache();
   const scores = {};
   const uncached = [];
@@ -216,12 +459,21 @@ export async function scoreVideosWithAi(videos, profile, aiConfig) {
 }
 
 export async function testAiConnection(aiConfig) {
+  const started = Date.now();
   const result = await callLlmJson(
     aiConfig,
     'Return ONLY valid JSON: {"ok":true,"message":"Connected"}',
     'Respond with ok=true.'
   );
-  return { ok: true, message: result?.message || 'Connected successfully!' };
+  const elapsed = Date.now() - started;
+  const label =
+    aiConfig.provider === 'vertex'
+      ? `Vertex AI (${aiConfig.model || 'gemini-2.5-flash'} • ${aiConfig.vertexLocation || 'global'})`
+      : `${aiConfig.provider} (${aiConfig.model || 'default'})`;
+  return {
+    ok: true,
+    message: `${result?.message || 'Connected'} — ${label} in ${elapsed}ms`
+  };
 }
 
 export async function generateProfileFromGoal(userGoal, aiConfig) {

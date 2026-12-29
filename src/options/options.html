@@ -193,8 +193,8 @@
       <section id="ai-settings-view" class="panel-view hidden">
         <div class="view-header">
           <div>
-            <h2>✨ AI Relevance Curator (Optional)</h2>
-            <p class="subtitle">Optionally connect Gemini, OpenAI, or local Ollama to strictly read and score every candidate video against your mission statement. Scores are cached locally.</p>
+            <h2>✨ AI Relevance Curator (Vertex AI &amp; LLMs)</h2>
+            <p class="subtitle">Connect Google Vertex AI (Gemini Pro/Flash &amp; Model Garden), Google AI Studio, OpenAI, or local Ollama to strictly score every video against your focus goal. Scores are cached locally.</p>
           </div>
           <div class="header-actions">
             <button class="btn secondary" id="test-ai-btn">Test Connection</button>
@@ -212,19 +212,72 @@
             <div class="field">
               <label for="ai-provider">AI Provider</label>
               <select id="ai-provider">
-                <option value="gemini">Google Gemini API (Recommended — fast & generous free tier)</option>
+                <option value="vertex">Google Vertex AI (Recommended — Gemini Pro/Flash &amp; Model Garden)</option>
+                <option value="gemini">Google AI Studio (Gemini API Key)</option>
                 <option value="openai">OpenAI API</option>
-                <option value="ollama">Ollama (Local — private & free)</option>
+                <option value="ollama">Ollama (Local — private &amp; free)</option>
                 <option value="custom">Custom OpenAI-Compatible Endpoint</option>
               </select>
             </div>
-            <div class="field">
-              <label for="ai-model">Model Name</label>
-              <input type="text" id="ai-model" placeholder="gemini-2.5-flash" />
+            <div class="field" id="vertex-preset-wrap">
+              <label for="vertex-model-preset">Vertex AI Model Preset</label>
+              <select id="vertex-model-preset">
+                <option value="gemini-2.5-flash">Gemini 2.5 Flash (Fast &amp; sharp — Recommended)</option>
+                <option value="gemini-2.5-pro">Gemini 2.5 Pro (Deepest reasoning &amp; strictness)</option>
+                <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (Ultra-fast, lowest cost)</option>
+                <option value="gemini-3-pro-preview">Gemini 3 Pro Preview (Global endpoint)</option>
+                <option value="gemini-3-flash-preview">Gemini 3 Flash Preview (Global endpoint)</option>
+                <option value="custom">Custom / Model Garden ID (type below)</option>
+              </select>
             </div>
             <div class="field">
-              <label for="ai-apikey">API Key <span class="hint">(Stored locally in your browser only)</span></label>
-              <input type="password" id="ai-apikey" placeholder="Paste API key (optional for Ollama)" />
+              <label for="ai-model">Model ID <span class="hint">(Supports Gemini IDs or Model Garden e.g. meta/llama-3.3-70b-instruct-maas)</span></label>
+              <input type="text" id="ai-model" placeholder="gemini-2.5-flash" />
+            </div>
+            <div class="field" id="vertex-auth-wrap">
+              <label for="vertex-auth-mode">Vertex AI Authentication</label>
+              <select id="vertex-auth-mode">
+                <option value="service_account">GCP Service Account JSON (Auto-refreshing OAuth2 — Recommended)</option>
+                <option value="api_key">Vertex AI API Key (Express / Global Endpoint)</option>
+                <option value="bearer_token">Manual OAuth2 Access Token (gcloud auth print-access-token)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Vertex AI Project & Location -->
+          <div class="grid-2" id="vertex-project-row" style="margin-top:14px;">
+            <div class="field">
+              <label for="vertex-project-id">GCP Project ID <span class="hint">(Auto-filled from Service Account JSON; optional for Express API Key)</span></label>
+              <input type="text" id="vertex-project-id" placeholder="my-gcp-project-id" />
+            </div>
+            <div class="field">
+              <label for="vertex-location">Vertex Location / Endpoint</label>
+              <select id="vertex-location">
+                <option value="global">global (Recommended — highest availability &amp; latest models)</option>
+                <option value="us-central1">us-central1 (Iowa)</option>
+                <option value="us-east4">us-east4 (Northern Virginia)</option>
+                <option value="europe-west4">europe-west4 (Netherlands)</option>
+                <option value="asia-southeast1">asia-southeast1 (Singapore)</option>
+                <option value="asia-northeast1">asia-northeast1 (Tokyo)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Vertex AI Service Account JSON -->
+          <div class="field" id="vertex-sa-wrap" style="margin-top:14px;">
+            <div class="card-title-row" style="margin-bottom:4px;">
+              <label for="vertex-sa-json">GCP Service Account JSON Key <span class="hint">(Stored locally in your browser; mints fresh OAuth2 tokens automatically via Web Crypto)</span></label>
+              <button type="button" class="mini-btn" id="load-sa-file-btn">Load .json File</button>
+              <input type="file" id="sa-file-input" accept=".json" hidden />
+            </div>
+            <textarea id="vertex-sa-json" rows="4" placeholder='{"type": "service_account", "project_id": "...", "client_email": "...", "private_key": "-----BEGIN PRIVATE KEY-----..."}'></textarea>
+          </div>
+
+          <!-- API Key / Bearer Token & Base URL -->
+          <div class="grid-2" style="margin-top:14px;">
+            <div class="field" id="ai-apikey-wrap">
+              <label for="ai-apikey" id="ai-apikey-label">API Key <span class="hint">(Stored locally in your browser only)</span></label>
+              <input type="password" id="ai-apikey" placeholder="Paste API key or Bearer token" />
             </div>
             <div class="field" id="ai-baseurl-wrap">
               <label for="ai-baseurl">Base URL <span class="hint">(Only for Ollama or Custom provider)</span></label>

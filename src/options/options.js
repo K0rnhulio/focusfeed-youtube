@@ -1,8 +1,9 @@
-import { PROFILE_TEMPLATES, createBlankProfile } from '../shared/defaults.js';
+import { PROFILE_TEMPLATES, VERTEX_MODEL_PRESETS, createBlankProfile } from '../shared/defaults.js';
 import {
   sendMsg,
   hasYouTubeHostPermission,
-  requestYouTubeHostPermission
+  requestYouTubeHostPermission,
+  requestAiHostPermissions
 } from '../shared/ext-api.js';
 
 function esc(s) {
@@ -181,11 +182,22 @@ function loadProfileIntoForm(profile) {
   activateBtn.disabled = isActive;
 
   const aiPill = document.getElementById('ai-helper-status');
-  const hasAiReady = state.ai?.provider === 'ollama' || !!(state.ai?.apiKey || '').trim();
+  const hasAiReady = isAiConfigured(state.ai);
   aiPill.textContent = hasAiReady
-    ? `Ready (${state.ai.provider} / ${state.ai.model})`
-    : 'Configure API key in AI Curator tab';
+    ? `Ready (${state.ai.provider === 'vertex' ? 'Vertex AI' : state.ai.provider} / ${state.ai.model})`
+    : 'Configure Vertex AI or LLM in AI Curator tab';
   aiPill.classList.toggle('ready', hasAiReady);
+}
+
+function isAiConfigured(ai) {
+  if (!ai) return false;
+  if (ai.provider === 'ollama') return true;
+  if (ai.provider === 'vertex') {
+    const mode = ai.vertexAuthMode || 'api_key';
+    if (mode === 'service_account') return !!(ai.vertexServiceAccountJson || '').trim();
+    return !!(ai.apiKey || '').trim();
+  }
+  return !!(ai.apiKey || '').trim();
 }
 
 function collectProfileFromForm() {
@@ -217,10 +229,19 @@ function collectProfileFromForm() {
 function loadAiIntoForm() {
   const ai = state.ai || {};
   document.getElementById('ai-enabled').checked = !!ai.enabled;
-  document.getElementById('ai-provider').value = ai.provider || 'gemini';
+  document.getElementById('ai-provider').value = ai.provider || 'vertex';
   document.getElementById('ai-model').value = ai.model || 'gemini-2.5-flash';
+  document.getElementById('vertex-auth-mode').value = ai.vertexAuthMode || 'service_account';
+  document.getElementById('vertex-project-id').value = ai.vertexProjectId || '';
+  document.getElementById('vertex-location').value = ai.vertexLocation || 'global';
+  document.getElementById('vertex-sa-json').value = ai.vertexServiceAccountJson || '';
   document.getElementById('ai-apikey').value = ai.apiKey || '';
   document.getElementById('ai-baseurl').value = ai.baseUrl || '';
+
+  const presetSelect = document.getElementById('vertex-model-preset');
+  const knownPreset = VERTEX_MODEL_PRESETS.some((p) => p.id === (ai.model || 'gemini-2.5-flash'));
+  presetSelect.value = knownPreset ? ai.model || 'gemini-2.5-flash' : 'custom';
+
   const score = typeof ai.minAiScore === 'number' ? ai.minAiScore : 62;
   document.getElementById('ai-min-score').value = score;
   document.getElementById('ai-min-score-val').textContent = score;
@@ -229,10 +250,35 @@ function loadAiIntoForm() {
 
 function updateAiProviderFields() {
   const provider = document.getElementById('ai-provider').value;
+  const authMode = document.getElementById('vertex-auth-mode').value;
+  const isVertex = provider === 'vertex';
+
+  document.getElementById('vertex-preset-wrap').style.display = isVertex ? 'flex' : 'none';
+  document.getElementById('vertex-auth-wrap').style.display = isVertex ? 'flex' : 'none';
+  document.getElementById('vertex-project-row').style.display = isVertex ? 'grid' : 'none';
+  document.getElementById('vertex-sa-wrap').style.display =
+    isVertex && authMode === 'service_account' ? 'flex' : 'none';
+
+  const showKey = !isVertex || authMode === 'api_key' || authMode === 'bearer_token';
+  document.getElementById('ai-apikey-wrap').style.display = showKey ? 'flex' : 'none';
+  const keyLabel = document.getElementById('ai-apikey-label');
+  const keyInput = document.getElementById('ai-apikey');
+  if (isVertex && authMode === 'bearer_token') {
+    keyLabel.innerHTML = 'OAuth2 Bearer Access Token <span class="hint">(from gcloud auth print-access-token)</span>';
+    keyInput.placeholder = 'ya29....';
+  } else if (isVertex && authMode === 'api_key') {
+    keyLabel.innerHTML = 'Vertex AI API Key <span class="hint">(Express / Global endpoint key)</span>';
+    keyInput.placeholder = 'Paste Vertex AI API key';
+  } else {
+    keyLabel.innerHTML = 'API Key <span class="hint">(Stored locally in your browser only)</span>';
+    keyInput.placeholder = provider === 'ollama' ? 'Optional for Ollama' : 'Paste API key';
+  }
+
   const baseWrap = document.getElementById('ai-baseurl-wrap');
   const modelInput = document.getElementById('ai-model');
   baseWrap.style.display = provider === 'ollama' || provider === 'custom' ? 'flex' : 'none';
-  if (provider === 'gemini' && (!modelInput.value || modelInput.value.startsWith('gpt-') || modelInput.value.startsWith('llama'))) {
+
+  if ((provider === 'vertex' || provider === 'gemini') && (!modelInput.value || modelInput.value.startsWith('gpt-') || modelInput.value.startsWith('llama'))) {
     modelInput.value = 'gemini-2.5-flash';
   } else if (provider === 'openai' && (!modelInput.value || modelInput.value.startsWith('gemini') || modelInput.value.startsWith('llama'))) {
     modelInput.value = 'gpt-4o-mini';
@@ -242,9 +288,23 @@ function updateAiProviderFields() {
 }
 
 function collectAiFromForm() {
+  const saJson = document.getElementById('vertex-sa-json').value.trim();
+  let projectId = document.getElementById('vertex-project-id').value.trim();
+  if (!projectId && saJson) {
+    try {
+      const parsed = JSON.parse(saJson);
+      if (parsed?.project_id) projectId = parsed.project_id;
+    } catch {
+      // ignore invalid JSON here; validated on test/call
+    }
+  }
   return {
     enabled: document.getElementById('ai-enabled').checked,
     provider: document.getElementById('ai-provider').value,
+    vertexAuthMode: document.getElementById('vertex-auth-mode').value,
+    vertexProjectId: projectId,
+    vertexLocation: document.getElementById('vertex-location').value,
+    vertexServiceAccountJson: saJson,
     model: document.getElementById('ai-model').value.trim(),
     apiKey: document.getElementById('ai-apikey').value.trim(),
     baseUrl: document.getElementById('ai-baseurl').value.trim(),
@@ -370,10 +430,10 @@ async function init() {
       return;
     }
     const ai = state.ai || {};
-    if (ai.provider !== 'ollama' && !(ai.apiKey || '').trim()) {
+    if (!isAiConfigured(ai)) {
       currentView = 'ai';
       renderAll();
-      showToast('Add an API key (or choose Ollama) first to use AI Auto-Fill');
+      showToast('Configure Vertex AI (or another LLM) first to use AI Auto-Fill');
       return;
     }
     const btn = document.getElementById('ai-generate-btn');
@@ -394,21 +454,65 @@ async function init() {
 
   // AI Settings listeners
   document.getElementById('ai-provider').addEventListener('change', updateAiProviderFields);
+  document.getElementById('vertex-auth-mode').addEventListener('change', updateAiProviderFields);
+  document.getElementById('vertex-model-preset').addEventListener('change', (e) => {
+    if (e.target.value !== 'custom') {
+      document.getElementById('ai-model').value = e.target.value;
+    }
+  });
+  document.getElementById('ai-model').addEventListener('input', (e) => {
+    const val = e.target.value.trim();
+    const match = VERTEX_MODEL_PRESETS.some((p) => p.id === val);
+    document.getElementById('vertex-model-preset').value = match ? val : 'custom';
+  });
+
+  // Load GCP Service Account .json file
+  const saFileInput = document.getElementById('sa-file-input');
+  document.getElementById('load-sa-file-btn').addEventListener('click', () => saFileInput.click());
+  saFileInput.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (!parsed.client_email || !parsed.private_key) {
+        showToast('Not a valid GCP Service Account JSON key');
+        return;
+      }
+      document.getElementById('vertex-sa-json').value = text.trim();
+      if (parsed.project_id) {
+        document.getElementById('vertex-project-id').value = parsed.project_id;
+      }
+      showToast(`Loaded Service Account (${parsed.client_email})`);
+    } catch {
+      showToast('Could not parse JSON file');
+    } finally {
+      saFileInput.value = '';
+    }
+  });
+
   document.getElementById('ai-min-score').addEventListener('input', (e) => {
     document.getElementById('ai-min-score-val').textContent = e.target.value;
   });
 
   document.getElementById('save-ai-btn').addEventListener('click', async () => {
     const ai = collectAiFromForm();
+    if (ai.enabled) {
+      await requestAiHostPermissions(ai.provider);
+    }
     const res = await sendMsg({ type: 'SAVE_AI_CONFIG', ai });
     if (res?.state) {
       state = res.state;
+      if (ai.vertexProjectId) {
+        document.getElementById('vertex-project-id').value = ai.vertexProjectId;
+      }
       showToast('Saved AI Relevance Curator settings!');
     }
   });
 
   document.getElementById('test-ai-btn').addEventListener('click', async () => {
     const ai = collectAiFromForm();
+    await requestAiHostPermissions(ai.provider);
     const box = document.getElementById('ai-test-result');
     box.className = 'test-result';
     box.textContent = 'Testing connection...';
