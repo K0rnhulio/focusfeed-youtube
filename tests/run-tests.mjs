@@ -246,13 +246,19 @@ await test('Sales & D2C profile approves high-signal relevant videos and blocks 
   assert.equal(blockedCh.allowed, false);
 });
 
-await test('buildSearchQueriesForProfile produces clean deduplicated queries', () => {
+await test('buildSearchQueriesForProfile guarantees every topic gets a query (never drops topic #6+)', () => {
   const profile = PROFILE_TEMPLATES[0];
   const queries = buildSearchQueriesForProfile(profile);
-  assert.ok(queries.length >= 6 && queries.length <= 10);
-  assert.ok(queries.some((q) => q.query.toLowerCase().includes('sales')));
+  assert.ok(queries.length >= profile.topics.length && queries.length <= 12);
+  for (const topic of profile.topics) {
+    assert.ok(
+      queries.some((q) => q.topic === topic),
+      `Expected a query for topic "${topic}"`
+    );
+  }
+  assert.ok(queries.some((q) => q.query.toLowerCase().includes('cold outreach')));
   assert.ok(queries.some((q) => q.query.toLowerCase().includes('dtc')));
-  assert.ok(queries.every((q) => q.query.includes('-india -hindi -indian')));
+  assert.ok(queries.every((q) => q.query.includes('-india -hindi -indian -wallah')));
 });
 
 await test('Vertex AI endpoint builder supports Express API Key, Global, Regional, and Model Garden OpenAI endpoints', () => {

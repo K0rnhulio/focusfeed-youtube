@@ -484,7 +484,8 @@ export function scoreVideoAgainstProfile(video, profile, vocab = null) {
 export function buildSearchQueriesForProfile(profile) {
   const topics = (profile.topics || []).map((t) => t.trim()).filter(Boolean);
   const modifiers = (profile.queryModifiers || []).map((m) => m.trim()).filter(Boolean);
-  const queries = [];
+  const primaryQueries = [];
+  const modifierQueries = [];
 
   for (let i = 0; i < topics.length; i++) {
     const topic = topics[i];
@@ -502,18 +503,19 @@ export function buildSearchQueriesForProfile(profile) {
     const regionSuffix =
       profile.excludeIndianContent !== false ? ' -india -hindi -indian -wallah' : '';
 
-    // Clean primary query
-    queries.push({ query: `${searchTopic}${regionSuffix}`, topic });
+    // Guarantee EVERY topic gets a primary query first (never cut off topic #6+)
+    primaryQueries.push({ query: `${searchTopic}${regionSuffix}`, topic });
 
-    // Add one high-signal practitioner modifier per topic (rotated across modifiers)
+    // Queue high-signal modifier queries second so they fill remaining slots round-robin
     if (modifiers.length > 0) {
       const mod = modifiers[i % modifiers.length];
       if (!normalizeText(searchTopic).includes(normalizeText(mod))) {
-        queries.push({ query: `${searchTopic} ${mod}${regionSuffix}`, topic });
+        modifierQueries.push({ query: `${searchTopic} ${mod}${regionSuffix}`, topic });
       }
     }
   }
 
-  // Cap total search queries per refresh so it's fast (< 2-3 seconds in parallel)
-  return queries.slice(0, 10);
+  // Always include every primary topic query, plus modifier queries up to 12 total
+  const cap = Math.max(12, primaryQueries.length);
+  return [...primaryQueries, ...modifierQueries].slice(0, cap);
 }

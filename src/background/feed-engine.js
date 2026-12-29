@@ -206,15 +206,28 @@ export async function getOrGenerateFeed(profile, aiConfig, { forceRefresh = fals
 
   const batches = await Promise.all(tasks);
 
-  // Deduplicate by videoId (prefer pinned provenance if duplicate)
+  // Deduplicate by videoId while merging all sourceTopics (so topic chips never lose shared videos)
   const byId = new Map();
   for (const batch of batches) {
     for (const video of batch) {
       const existing = byId.get(video.videoId);
       if (!existing) {
-        byId.set(video.videoId, video);
-      } else if (video.sourceType === 'pinned' && existing.sourceType !== 'pinned') {
-        byId.set(video.videoId, { ...existing, ...video });
+        byId.set(video.videoId, {
+          ...video,
+          sourceTopics: video.sourceTopic ? [video.sourceTopic] : []
+        });
+      } else {
+        const mergedTopics = new Set(existing.sourceTopics || []);
+        if (video.sourceTopic) mergedTopics.add(video.sourceTopic);
+        if (video.sourceType === 'pinned' && existing.sourceType !== 'pinned') {
+          byId.set(video.videoId, {
+            ...existing,
+            ...video,
+            sourceTopics: [...mergedTopics]
+          });
+        } else {
+          existing.sourceTopics = [...mergedTopics];
+        }
       }
     }
   }
@@ -232,16 +245,16 @@ export async function getOrGenerateFeed(profile, aiConfig, { forceRefresh = fals
       filteredOut++;
       continue;
     }
+    const combinedTopics = new Set([
+      ...(evaluation.matchedTopics || []),
+      ...(video.sourceTopics || []),
+      ...(video.sourceTopic ? [video.sourceTopic] : [])
+    ]);
     locallyApproved.push({
       ...video,
       localScore: evaluation.score,
       finalScore: evaluation.score,
-      matchedTopics:
-        evaluation.matchedTopics.length > 0
-          ? evaluation.matchedTopics
-          : video.sourceTopic
-          ? [video.sourceTopic]
-          : [],
+      matchedTopics: [...combinedTopics],
       isPinnedChannel: evaluation.isPinnedChannel || video.sourceType === 'pinned',
       aiScore: null,
       aiReason: null
@@ -284,7 +297,15 @@ export async function getOrGenerateFeed(profile, aiConfig, { forceRefresh = fals
           }
         }
       }
-      finalVideos = aiFiltered;
+      if (aiFiltered.length > 0) {
+        finalVideos = aiFiltered;
+      } else {
+        // Safety net: if AI threshold eliminated every single candidate, keep top scored ones with a clear note
+        finalVideos = [...locallyApproved]
+          .sort((a, b) => (b.aiScore ?? b.finalScore) - (a.aiScore ?? a.finalScore))
+          .slice(0, 12);
+        aiWarning = `AI scored all candidates below ${minAi}/100 — showing top ${finalVideos.length} closest matches (lower the AI threshold in Profile Studio if needed).`;
+      }
     }
   }
 

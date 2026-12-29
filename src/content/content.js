@@ -26,6 +26,8 @@
   let state = null;
   let currentFeed = null;
   let isLoadingFeed = false;
+  let loadGeneration = 0;
+  let mountLock = null;
   let selectedTopic = 'ALL';
   let sortMode = 'relevance';
   let localFilterQuery = '';
@@ -149,7 +151,11 @@
   async function loadFeed(forceRefresh = false) {
     const profile = getActiveProfile();
     if (!profile) return;
+    const gen = ++loadGeneration;
     isLoadingFeed = true;
+    if (forceRefresh) {
+      currentFeed = null;
+    }
     renderHomeFeed();
 
     const resp = await sendMsg({
@@ -157,6 +163,9 @@
       profileId: profile.id,
       forceRefresh
     });
+
+    // Drop stale response if a newer refresh or profile switch started
+    if (gen !== loadGeneration) return;
 
     isLoadingFeed = false;
     if (resp?.ok) {
@@ -203,36 +212,90 @@
     });
   }
 
+  function findActiveHomeHost() {
+    return (
+      document.querySelector('ytd-browse[page-subtype="home"]:not([hidden]) #primary') ||
+      document.querySelector('ytd-browse[page-subtype="home"]:not([hidden])') ||
+      document.querySelector('ytd-browse[role="main"]:not([hidden]) #primary') ||
+      document.querySelector('ytd-browse[page-subtype="home"] #primary')
+    );
+  }
+
   async function ensureHomeMount() {
+    // Deduplicate if YouTube SPA hydration left any stray root behind
+    const existingRoots = document.querySelectorAll('#focusfeed-root');
+    if (existingRoots.length > 1) {
+      existingRoots.forEach((el, idx) => {
+        if (idx > 0) el.remove();
+      });
+    }
+
+    const hostNow = findActiveHomeHost();
     let root = document.getElementById('focusfeed-root');
-    if (root && document.contains(root)) return root;
+    if (root && hostNow && root.parentElement === hostNow) {
+      if (hostNow.firstElementChild !== root) hostNow.prepend(root);
+      return root;
+    }
 
-    const host =
-      (await waitForElement('ytd-browse[page-subtype="home"] #primary', 5000)) ||
-      (await waitForElement('ytd-browse[page-subtype="home"]', 3000)) ||
-      document.querySelector('#page-manager');
+    // Serialize concurrent async mounts so two FocusFeeds can NEVER be created
+    if (mountLock) return mountLock;
 
-    if (!host) return null;
+    mountLock = (async () => {
+      try {
+        const host =
+          findActiveHomeHost() ||
+          (await waitForElement('ytd-browse[page-subtype="home"]:not([hidden]) #primary', 4500)) ||
+          (await waitForElement('ytd-browse[page-subtype="home"] #primary', 2500)) ||
+          document.querySelector('#page-manager');
 
-    root = document.createElement('section');
-    root.id = 'focusfeed-root';
-    host.prepend(root);
-    return root;
+        if (!host) return null;
+
+        // Re-check after await and remove any duplicates
+        document.querySelectorAll('#focusfeed-root').forEach((el, idx) => {
+          if (idx > 0) el.remove();
+        });
+
+        let el = document.getElementById('focusfeed-root');
+        if (!el) {
+          el = document.createElement('section');
+          el.id = 'focusfeed-root';
+        }
+        if (el.parentElement !== host || host.firstElementChild !== el) {
+          host.prepend(el);
+        }
+        return el;
+      } finally {
+        mountLock = null;
+      }
+    })();
+
+    return mountLock;
   }
 
   function getFilteredAndSortedVideos() {
     let list = Array.isArray(currentFeed?.videos) ? [...currentFeed.videos] : [];
 
-    // Filter by selected topic chip
+    // Filter by selected topic chip (exact topic match, merged sourceTopics, OR topic tokens in title/snippet)
     if (selectedTopic === '__PINNED__') {
       list = list.filter((v) => v.isPinnedChannel);
     } else if (selectedTopic !== 'ALL') {
       const target = selectedTopic.toLowerCase();
-      list = list.filter(
-        (v) =>
-          (v.matchedTopics || []).some((t) => t.toLowerCase() === target) ||
-          (v.sourceTopic || '').toLowerCase() === target
-      );
+      const topicTokens = (
+        relevanceMod?.tokenize ? relevanceMod.tokenize(selectedTopic) : target.split(/\s+/)
+      ).filter((w) => w.length >= 3);
+      if (target.includes('d2c') && !topicTokens.includes('dtc')) topicTokens.push('dtc');
+      if (target.includes('dtc') && !topicTokens.includes('d2c')) topicTokens.push('d2c');
+
+      list = list.filter((v) => {
+        if ((v.matchedTopics || []).some((t) => t.toLowerCase() === target)) return true;
+        if ((v.sourceTopics || []).some((t) => t.toLowerCase() === target)) return true;
+        if ((v.sourceTopic || '').toLowerCase() === target) return true;
+        if (topicTokens.length > 0) {
+          const hay = ` ${(v.title || '').toLowerCase()} ${(v.snippet || '').toLowerCase()} `;
+          return topicTokens.some((tok) => hay.includes(tok));
+        }
+        return false;
+      });
     }
 
     // Filter by inline keyword filter
@@ -344,7 +407,7 @@
       : '';
 
     let contentHtml = '';
-    if (isLoadingFeed && (!currentFeed || !currentFeed.videos?.length)) {
+    if (isLoadingFeed && filteredVideos.length === 0) {
       contentHtml = `
         <div class="ff-grid">
           ${Array.from({ length: 12 })
@@ -364,20 +427,30 @@
       contentHtml = `
         <div class="ff-empty">
           <h3>Add your first interests to generate your feed</h3>
-          <p>Type a topic above (like "Sales", "Digital Marketing", or "D2C Brands") or open Profile Studio.</p>
+          <p>Type a topic above (like "B2B Sales", "Digital Marketing", or "DTC Brands") or open Profile Studio.</p>
           <button class="ff-btn ff-btn-primary" id="ff-empty-studio">Open Profile Studio</button>
         </div>
       `;
     } else if (filteredVideos.length === 0) {
+      const isTopicSubFilter = selectedTopic !== 'ALL' || localFilterQuery.trim() !== '';
       contentHtml = `
         <div class="ff-empty">
-          <h3>No videos matched this filter</h3>
+          <h3>No videos matched ${isTopicSubFilter ? `"${esc(localFilterQuery.trim() || selectedTopic)}"` : 'this filter'}</h3>
           <p>${
             currentFeed?.error
               ? esc(currentFeed.error)
-              : 'Try switching back to "All Topics", relaxing strictness, or refreshing your feed.'
+              : isTopicSubFilter
+              ? 'Click Refresh to pull fresh videos for all topics, or switch back to All Topics.'
+              : 'Click Refresh to fetch a fresh batch, or relax strictness / AI score threshold in Profile Studio.'
           }</p>
-          <button class="ff-btn ff-btn-primary" id="ff-empty-refresh">Refresh Focus Feed</button>
+          <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+            ${
+              isTopicSubFilter
+                ? '<button class="ff-btn" id="ff-empty-show-all">Show All Topics</button>'
+                : ''
+            }
+            <button class="ff-btn ff-btn-primary" id="ff-empty-refresh">↻ Refresh Focus Feed</button>
+          </div>
         </div>
       `;
     } else {
@@ -519,9 +592,13 @@
       sendMsg({ type: 'OPEN_OPTIONS' });
     });
 
-    root.querySelector('#ff-empty-refresh')?.addEventListener('click', () => {
+    root.querySelector('#ff-empty-show-all')?.addEventListener('click', () => {
       selectedTopic = 'ALL';
       localFilterQuery = '';
+      renderHomeFeed();
+    });
+
+    root.querySelector('#ff-empty-refresh')?.addEventListener('click', () => {
       loadFeed(true);
     });
 
@@ -968,7 +1045,9 @@
       document.getElementById('focusfeed-search-bar')?.remove();
       document.getElementById('focusfeed-shorts-block')?.remove();
       if (state?.enabled) {
-        if (shouldFetchFeed || !currentFeed || currentFeed.profileId !== getActiveProfile()?.id) {
+        const needsFetch =
+          shouldFetchFeed || !currentFeed || currentFeed.profileId !== getActiveProfile()?.id;
+        if (needsFetch && !isLoadingFeed) {
           loadFeed(false);
         } else {
           renderHomeFeed();

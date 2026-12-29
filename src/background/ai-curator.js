@@ -272,7 +272,15 @@ async function callVertexJson(aiConfig, systemPrompt, userPrompt) {
   }
 
   const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  const text =
+    parts
+      .filter((p) => !p.thought && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('\n')
+      .trim() ||
+    parts[0]?.text ||
+    '';
   const parsed = extractJsonObject(text);
   if (!parsed) throw new Error('Could not parse JSON from Vertex AI response.');
   return parsed;
@@ -312,7 +320,15 @@ async function callLlmJson(aiConfig, systemPrompt, userPrompt) {
     }
 
     const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const text =
+      parts
+        .filter((p) => !p.thought && typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('\n')
+        .trim() ||
+      parts[0]?.text ||
+      '';
     const parsed = extractJsonObject(text);
     if (!parsed) throw new Error('Could not parse JSON from Gemini response.');
     return parsed;
