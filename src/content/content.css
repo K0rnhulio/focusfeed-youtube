@@ -34,10 +34,19 @@ html[dark] {
    ZERO-FLASH DISTRACTION SHIELD RULES
    ============================================================================ */
 
-/* Hide YouTube native Home grid immediately when Focus Mode is ON */
+/* Hide YouTube native Home grid & extra chipbar backdrop immediately when Focus Mode is ON */
 html[data-ff-enabled="true"][data-ff-page="home"] ytd-browse[page-subtype="home"] ytd-rich-grid-renderer,
-html[data-ff-enabled="true"][data-ff-page="home"] ytd-browse[page-subtype="home"] #header.ytd-browse {
+html[data-ff-enabled="true"][data-ff-page="home"] ytd-browse[page-subtype="home"] #header.ytd-browse,
+html[data-ff-enabled="true"][data-ff-page="home"] ytd-browse[page-subtype="home"] #chips-wrapper,
+html[data-ff-enabled="true"][data-ff-page="home"] ytd-browse[page-subtype="home"] ytd-feed-filter-chip-bar-renderer {
   display: none !important;
+}
+
+/* Collapse YouTube's sticky frosted-glass backdrop down to masthead-only height (56px) so it never cuts off the FocusFeed header */
+html[data-ff-enabled="true"][data-ff-page="home"] #frosted-glass,
+html[data-ff-enabled="true"][data-ff-page="home"] #frosted-glass.with-chipbar {
+  height: var(--ytd-masthead-height, 56px) !important;
+  pointer-events: none !important;
 }
 
 /* Hide Shorts everywhere when enabled */
@@ -87,11 +96,13 @@ html[data-ff-enabled="true"][data-ff-peek="true"] [data-ff-blocked="true"] {
 #focusfeed-root {
   font-family: "Roboto", "YouTube Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: var(--ff-text);
-  padding: 20px 28px 64px;
+  padding: 24px 28px 64px;
   max-width: 1720px;
   margin: 0 auto;
   box-sizing: border-box;
   width: 100%;
+  position: relative;
+  z-index: 1;
 }
 
 #focusfeed-root * {

@@ -378,6 +378,20 @@ await test('Indian, Hinglish, and Indic-script videos are strictly excluded when
       channelName: 'Startup Stories',
       durationSec: 1100,
       isShort: false
+    },
+    {
+      videoId: 'in6',
+      title: 'Performance Marketing with AI in 2027 | Meta Ads for Beginners',
+      channelName: 'Digital Marketing Wallah',
+      durationSec: 3600,
+      isShort: false
+    },
+    {
+      videoId: 'haul1',
+      title: 'NEXT & M&S AFTER CHRISTMAS SALES TODAY! Bank Holiday Monday Shop With Me',
+      channelName: 'BigPrettyMe1',
+      durationSec: 2446,
+      isShort: false
     }
   ];
 

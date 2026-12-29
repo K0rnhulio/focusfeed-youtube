@@ -23,7 +23,17 @@ export const DEFAULT_BLOCKED_KEYWORDS = [
   'tiktok compilation',
   'funny moments',
   'try not to laugh',
-  'asmr'
+  'asmr',
+  'shop with me',
+  'shopping haul',
+  'try on haul',
+  'thrift haul',
+  'christmas sale',
+  'christmas sales',
+  'boxing day sale',
+  'bank holiday sale',
+  'clearance sale',
+  'black friday haul'
 ];
 
 export const DEFAULT_AI_CONFIG = {
@@ -56,7 +66,7 @@ export const PROFILE_TEMPLATES = [
     goal:
       'I am focusing on sales, digital marketing, and building/scaling D2C brands. Show me actionable frameworks, ad breakdowns, conversion optimization, cold outreach, copywriting, and real brand case studies. Hide entertainment, clickbait, politics, gaming, and unrelated content.',
     topics: [
-      'Sales',
+      'B2B & High-Ticket Sales',
       'Digital Marketing',
       'DTC & D2C Brands',
       'Meta Ads & Performance Marketing',

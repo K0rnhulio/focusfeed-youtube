@@ -202,7 +202,11 @@ const INDIAN_STRONG_PHRASES = [
   'labour law advisor', 'finology', 'asset yogi', 'dr vivek bindra', 'nitish rajput',
   'akash deep', 'umar tazkeer', 'digital prateek', 'sorav jain', 'siddharth rajsekar',
   'ishaan sharma', 'ishan sharma', 'varun mayya', 'tanay pratap', 'harkirat', 'striver',
-  'sahil khanna', 'him eesh madaan', 'himeesh madaan', 'booming bulls', 'ghaziabad'
+  'sahil khanna', 'him eesh madaan', 'himeesh madaan', 'booming bulls', 'ghaziabad',
+  'wallah', 'wallahs', 'pw skills', 'physics wallah', 'marketing wallah',
+  'simplilearn', 'edureka', 'intellipaat', 'great learning', 'upgrad', 'iide', 'scaler',
+  'gyan', 'gyaan', 'guruji', 'bhaiya', 'pathshala', 'paathshala', 'shiksha', 'funda', 'fundas',
+  'digital azadi', 'satish kushwaha', 'lakshay', 'aayush', 'vaibhav'
 ];
 
 /**
@@ -331,7 +335,7 @@ export function scoreVideoAgainstProfile(video, profile, vocab = null) {
     }
   }
 
-  // 4. Hard block: Blocked keywords in title or channel
+  // 4. Hard block: Blocked keywords in title or channel (also catch retail-shopping haul traps for "sales")
   const titleAndChannel = `${normTitle} ${normChannel}`;
   for (const bad of v.blockedPhrases) {
     if (containsWholePhrase(titleAndChannel, bad)) {
@@ -343,6 +347,25 @@ export function scoreVideoAgainstProfile(video, profile, vocab = null) {
         blockReason: `Blocked keyword: "${bad}"`
       };
     }
+  }
+
+  // Catch retail shopping haul videos that abuse the word "sale / sales"
+  if (
+    containsWholePhrase(titleAndChannel, 'shop with me') ||
+    containsWholePhrase(titleAndChannel, 'boxing day') ||
+    containsWholePhrase(titleAndChannel, 'after christmas sale') ||
+    containsWholePhrase(titleAndChannel, 'after christmas sales') ||
+    containsWholePhrase(titleAndChannel, 'bank holiday') ||
+    containsWholePhrase(titleAndChannel, 'shopping haul') ||
+    containsWholePhrase(titleAndChannel, 'clearance sale')
+  ) {
+    return {
+      allowed: false,
+      score: 0,
+      matchedTopics: [],
+      isPinnedChannel: false,
+      blockReason: 'Retail shopping haul'
+    };
   }
 
   // 5. Pinned Favorite Channel boost
@@ -465,13 +488,19 @@ export function buildSearchQueriesForProfile(profile) {
 
   for (let i = 0; i < topics.length; i++) {
     const topic = topics[i];
+    // Disambiguate bare "Sales" so YouTube doesn't return retail Christmas/holiday shopping sales
+    let searchTopic = topic;
+    if (/^sales$/i.test(searchTopic)) {
+      searchTopic = 'B2B sales closing skills';
+    }
     // Western YouTube overwhelmingly uses "DTC" while Indian YouTube uses "D2C"
-    const searchTopic =
-      profile.excludeIndianContent !== false
-        ? topic.replace(/\bD2C\b/gi, 'DTC').replace(/\bDTC\s*&\s*DTC\b/gi, 'DTC ecommerce')
-        : topic;
+    if (profile.excludeIndianContent !== false) {
+      searchTopic = searchTopic
+        .replace(/\bD2C\b/gi, 'DTC')
+        .replace(/\bDTC\s*&\s*DTC\b/gi, 'DTC ecommerce');
+    }
     const regionSuffix =
-      profile.excludeIndianContent !== false ? ' -india -hindi -indian' : '';
+      profile.excludeIndianContent !== false ? ' -india -hindi -indian -wallah' : '';
 
     // Clean primary query
     queries.push({ query: `${searchTopic}${regionSuffix}`, topic });
