@@ -79,6 +79,12 @@ await test('Zen Browser build (dist/zen + dist/focusfeed-zen.xpi) is valid Gecko
     assert.ok(fs.existsSync(path.join(zenDir, rel)), `Missing Zen asset: ${rel}`);
   }
 
+  // Validate every host_permission against Gecko's exact match pattern regex
+  const geckoMatchRe = /^(https?|wss?|file|ftp|\*):\/\/(\*|\*\.[^*/]+|[^*/]+)\/.*$/;
+  for (const perm of zenManifest.host_permissions || []) {
+    assert.match(perm, geckoMatchRe, `Invalid Gecko host_permission match pattern: ${perm}`);
+  }
+
   // Execute classic relevance-global.js in an isolated sandbox to verify zero ESM syntax & working exports
   const globalScript = fs.readFileSync(path.join(zenDir, 'src', 'shared', 'relevance-global.js'), 'utf8');
   const sandbox = {};

@@ -49,14 +49,8 @@ export async function requestYouTubeHostPermission() {
 export async function requestAiHostPermissions(provider) {
   if (!ext?.permissions?.request) return true;
   let origins = [];
-  if (provider === 'vertex') {
-    origins = [
-      'https://aiplatform.googleapis.com/*',
-      'https://*-aiplatform.googleapis.com/*',
-      'https://oauth2.googleapis.com/*'
-    ];
-  } else if (provider === 'gemini') {
-    origins = ['https://generativelanguage.googleapis.com/*'];
+  if (provider === 'vertex' || provider === 'gemini') {
+    origins = ['https://*.googleapis.com/*'];
   } else if (provider === 'openai') {
     origins = ['https://api.openai.com/*'];
   } else if (provider === 'ollama') {
