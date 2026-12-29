@@ -14,7 +14,12 @@ import {
 import { createBlankProfile } from '../shared/defaults.js';
 import { normalizeChannelRef } from '../shared/relevance.js';
 import { ext } from '../shared/ext-api.js';
-import { getOrGenerateFeed, getValidCachedFeed, curateCandidates } from './feed-engine.js';
+import {
+  getOrGenerateFeed,
+  getValidCachedFeed,
+  curateCandidates,
+  refineFeedWithAi
+} from './feed-engine.js';
 import { testAiConnection, generateProfileFromGoal } from './ai-curator.js';
 
 async function broadcastStateUpdated(state) {
@@ -78,8 +83,18 @@ async function handleMessage(msg) {
         (msg.profileId && state.profiles.find((p) => p.id === msg.profileId)) ||
         getActiveProfile(state);
       const feed = await curateCandidates(profile, state.ai, msg.candidates || [], {
-        fetchErrors: msg.fetchErrors || []
+        fetchErrors: msg.fetchErrors || [],
+        skipAi: !!msg.skipAi
       });
+      return { feed, state };
+    }
+
+    case 'REFINE_FEED_AI': {
+      const state = await getState();
+      const profile =
+        (msg.profileId && state.profiles.find((p) => p.id === msg.profileId)) ||
+        getActiveProfile(state);
+      const feed = await refineFeedWithAi(profile, state.ai, msg.feed);
       return { feed, state };
     }
 

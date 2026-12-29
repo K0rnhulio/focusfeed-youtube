@@ -200,6 +200,36 @@ function extractJsonObject(text) {
   return null;
 }
 
+async function fetchWithTimeout(url, options, timeoutMs = 20000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function buildGeminiGenerationConfig(model) {
+  const cfg = {
+    temperature: 0.15,
+    responseMimeType: 'application/json'
+  };
+  const m = (model || '').toLowerCase();
+  // Gemini 3 / 3.1 default thinking can take 20-45s on batches; minimal thinking drops latency to ~2-5s
+  if (m.includes('gemini-3') && !m.includes('pro')) {
+    cfg.thinkingConfig = { thinkingLevel: 'minimal' };
+  } else if (m.includes('gemini-3') && m.includes('pro')) {
+    cfg.thinkingConfig = { thinkingLevel: 'low' };
+  }
+  return cfg;
+}
+
 async function callVertexJson(aiConfig, systemPrompt, userPrompt) {
   const authMode = aiConfig.vertexAuthMode || 'api_key';
   let projectId = (aiConfig.vertexProjectId || '').trim();
@@ -229,18 +259,22 @@ async function callVertexJson(aiConfig, systemPrompt, userPrompt) {
   const endpoint = buildVertexEndpoint({ authMode, projectId, location, model });
 
   if (endpoint.mode === 'openai_compat') {
-    const res = await fetch(endpoint.url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: endpoint.modelId,
-        temperature: 0.15,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt }
-        ]
-      })
-    });
+    const res = await fetchWithTimeout(
+      endpoint.url,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: endpoint.modelId,
+          temperature: 0.15,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt }
+          ]
+        })
+      },
+      20000
+    );
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
       throw new Error(`Vertex AI Model Garden error (${res.status}): ${errText.slice(0, 220)}`);
@@ -253,18 +287,19 @@ async function callVertexJson(aiConfig, systemPrompt, userPrompt) {
   }
 
   // Native Vertex AI Gemini generateContent payload
-  const res = await fetch(endpoint.url, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      systemInstruction: { role: 'system', parts: [{ text: systemPrompt }] },
-      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      generationConfig: {
-        temperature: 0.15,
-        responseMimeType: 'application/json'
-      }
-    })
-  });
+  const res = await fetchWithTimeout(
+    endpoint.url,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        systemInstruction: { role: 'system', parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: buildGeminiGenerationConfig(model)
+      })
+    },
+    20000
+  );
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -427,9 +462,9 @@ export async function scoreVideosWithAi(videos, profile, aiConfig) {
     );
   }
 
-  const batch = uncached.slice(0, 45);
+  const batch = uncached.slice(0, 30);
   const systemPrompt =
-    `You are a strict YouTube feed curator. Evaluate each video against the user focus profile and return ONLY valid JSON of the form {"results":[{"id":"videoId","score":0,"reason":"max 6 words"}]}. Score 0-100: 85-100 = directly actionable, high-signal match; 65-84 = solid match; 40-64 = tangential or shallow; 0-39 = off-topic, entertainment, clickbait, or unrelated. ${regionRules.join(' ')}`.trim();
+    `You are a strict YouTube feed curator. Evaluate each video against the user focus profile and return ONLY valid JSON of the form {"results":[{"id":"videoId","score":85,"reason":"max 5 words"}]}. IMPORTANT: score MUST be an integer from 0 to 100 (NOT 0 to 10). 85-100 = directly actionable high-signal match; 65-84 = solid match; 40-64 = tangential; 0-39 = off-topic, entertainment, clickbait, or unrelated. ${regionRules.join(' ')}`.trim();
 
   const payload = {
     focusProfile: {
@@ -463,10 +498,18 @@ export async function scoreVideosWithAi(videos, profile, aiConfig) {
       ? response.videos
       : [];
 
+    // Guard against models that output 0-10 scores instead of 0-100
+    const numericScores = list
+      .map((item) => Number(item?.score))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    const maxObserved = numericScores.length > 0 ? Math.max(...numericScores) : 0;
+    const scaleFactor = maxObserved > 0 && maxObserved <= 10 ? 10 : 1;
+
     const now = Date.now();
     for (const item of list) {
       if (!item || !item.id) continue;
-      const numScore = Math.max(0, Math.min(100, Math.round(Number(item.score) || 0)));
+      const rawNum = Number(item.score) || 0;
+      const numScore = Math.max(0, Math.min(100, Math.round(rawNum * scaleFactor)));
       const entry = {
         score: numScore,
         reason: String(item.reason || '').slice(0, 60),

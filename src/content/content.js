@@ -35,6 +35,7 @@
   let state = null;
   let currentFeed = null;
   let isLoadingFeed = false;
+  let isRefiningAi = false;
   let loadGeneration = 0;
   let mountLock = null;
   let selectedTopic = 'ALL';
@@ -177,29 +178,44 @@
     return results;
   }
 
+  async function fetchTimed(url, options, timeoutMs = 8000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function fetchTopicInPage(queryObj, freshness, region) {
     const gl = region && region !== 'ANY' ? region : 'US';
     const params = FRESHNESS_PARAMS[freshness] || FRESHNESS_PARAMS.year;
+    let innerErr = '';
 
     // 1. Primary: Same-origin InnerTube JSON API (fast, no consent redirect, zero cookies)
     try {
-      const res = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
-        method: 'POST',
-        credentials: 'omit',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          context: {
-            client: {
-              clientName: 'WEB',
-              clientVersion: '2.20261201.00.00',
-              hl: 'en',
-              gl
-            }
-          },
-          query: queryObj.query,
-          params
-        })
-      });
+      const res = await fetchTimed(
+        '/youtubei/v1/search?prettyPrint=false',
+        {
+          method: 'POST',
+          credentials: 'omit',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            context: {
+              client: {
+                clientName: 'WEB',
+                clientVersion: '2.20261201.00.00',
+                hl: 'en',
+                gl
+              }
+            },
+            query: queryObj.query,
+            params
+          })
+        },
+        8000
+      );
       if (res.ok) {
         const data = await res.json();
         const videos = parserMod.extractVideosFromInitialData(data);
@@ -209,26 +225,33 @@
             error: null
           };
         }
+        innerErr = 'InnerTube returned 0 videos';
+      } else {
+        innerErr = `InnerTube HTTP ${res.status}`;
       }
-    } catch {
-      // Fall through to HTML fallback below
+    } catch (err) {
+      innerErr = `InnerTube ${err?.name === 'AbortError' ? 'timeout' : err?.message || 'error'}`;
     }
 
     // 2. Fallback: Same-origin HTML /results GET (credentials: 'omit')
     try {
       const sp = encodeURIComponent(params);
-      const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+      const url = `/results?search_query=${encodeURIComponent(
         queryObj.query
       )}&sp=${sp}&gl=${encodeURIComponent(gl)}&hl=en`;
-      const res = await fetch(url, { method: 'GET', credentials: 'omit', cache: 'no-store' });
-      if (!res.ok) return { videos: [], error: `HTTP ${res.status}` };
-      const { videos } = parserMod.parseYouTubeHtml(await res.text());
+      const res = await fetchTimed(url, { method: 'GET', credentials: 'omit', cache: 'no-store' }, 8000);
+      if (!res.ok) return { videos: [], error: `${innerErr}; HTML HTTP ${res.status}` };
+      const html = await res.text();
+      if (res.url && res.url.includes('consent.')) {
+        return { videos: [], error: `${innerErr}; redirected to YouTube cookie consent` };
+      }
+      const { videos } = parserMod.parseYouTubeHtml(html);
       return {
         videos: videos.map((v) => ({ ...v, sourceTopic: queryObj.topic, sourceType: 'topic' })),
-        error: null
+        error: videos.length === 0 ? `${innerErr}; HTML parsed 0 videos` : null
       };
     } catch (err) {
-      return { videos: [], error: err?.message || 'Network error' };
+      return { videos: [], error: `${innerErr}; HTML ${err?.message || 'error'}` };
     }
   }
 
@@ -307,6 +330,7 @@
     if (!profile) return;
     const gen = ++loadGeneration;
     isLoadingFeed = true;
+    isRefiningAi = false;
     if (forceRefresh) {
       currentFeed = null;
     }
@@ -330,7 +354,7 @@
       }
     }
 
-    // Step 2: Fetch same-origin on youtube.com via InnerTube JSON API (immune to consent walls & extension Origin 403s)
+    // Step 2: Fetch same-origin on youtube.com via InnerTube JSON API + instant Stage 1 Hybrid curation
     let resp;
     if (relevanceMod && parserMod) {
       const hasCriteria =
@@ -341,15 +365,16 @@
       } else {
         const { candidates, fetchErrors } = await fetchFeedCandidatesInPage(profile);
         if (gen !== loadGeneration) return;
+        // Stage 1: Instant Smart Hybrid render (~15ms, never waits on slow LLM!)
         resp = await sendMsg({
           type: 'CURATE_FEED',
           profileId: profile.id,
           candidates,
-          fetchErrors
+          fetchErrors,
+          skipAi: true
         });
       }
     } else {
-      // Fallback to background fetch if shared modules couldn't load
       resp = await sendMsg({
         type: 'GET_FEED',
         profileId: profile.id,
@@ -370,8 +395,34 @@
       };
     }
 
+    // Render Stage 1 feed immediately so user sees videos in ~1-2 seconds!
+    const shouldRefineAi =
+      !!state?.ai?.enabled && Array.isArray(currentFeed?.videos) && currentFeed.videos.length > 0 && !currentFeed.usedAi;
+
+    if (shouldRefineAi) {
+      isRefiningAi = true;
+    }
     if (getPageType() === 'home') renderHomeFeed();
     if (getPageType() === 'watch') updateWatchSidebar();
+
+    // Stage 2: Background Vertex AI / LLM refinement (non-blocking — never hides existing feed!)
+    if (shouldRefineAi) {
+      const aiResp = await sendMsg({
+        type: 'REFINE_FEED_AI',
+        profileId: profile.id,
+        feed: currentFeed
+      });
+      if (gen !== loadGeneration) return;
+      isRefiningAi = false;
+      if (aiResp?.ok && aiResp.feed?.videos?.length > 0) {
+        currentFeed = aiResp.feed;
+        if (aiResp.state) state = aiResp.state;
+      } else if (!aiResp?.ok && currentFeed) {
+        currentFeed.aiWarning = aiResp?.error || 'AI refinement skipped; showing Smart Hybrid feed.';
+      }
+      if (getPageType() === 'home') renderHomeFeed();
+      if (getPageType() === 'watch') updateWatchSidebar();
+    }
   }
 
   // ==========================================================================
@@ -555,7 +606,9 @@
         : ''
     ].join('');
 
-    const modeBadge = currentFeed?.usedAi
+    const modeBadge = isRefiningAi
+      ? `✨ Refining with ${esc(state.ai?.model || 'AI')}...`
+      : currentFeed?.usedAi
       ? `✨ AI Curated (${esc(state.ai?.model || 'AI')})`
       : `🎯 Smart Hybrid (${esc(profile.strictness || 'strict')})`;
 

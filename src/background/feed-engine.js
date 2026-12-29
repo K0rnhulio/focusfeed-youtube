@@ -183,7 +183,12 @@ export async function getValidCachedFeed(profile, aiConfig) {
  * Curates raw fetched candidate videos (typically fetched same-origin via InnerTube
  * inside youtube.com), applies Hybrid + optional AI scoring, diversifies, and caches.
  */
-export async function curateCandidates(profile, aiConfig, rawCandidates, { fetchErrors = [] } = {}) {
+export async function curateCandidates(
+  profile,
+  aiConfig,
+  rawCandidates,
+  { fetchErrors = [], skipAi = false } = {}
+) {
   const signature = computeProfileSignature(profile, aiConfig);
   const list = Array.isArray(rawCandidates) ? rawCandidates : [];
 
@@ -267,12 +272,12 @@ export async function curateCandidates(profile, aiConfig, rawCandidates, { fetch
 
   locallyApproved.sort((a, b) => b.finalScore - a.finalScore);
 
-  // Stage 2: Optional Vertex AI / LLM Relevance Curation
+  // Stage 2: Optional Vertex AI / LLM Relevance Curation (can be deferred via skipAi for instant Stage 1 render)
   let aiWarning = null;
   let usedAi = false;
   let finalVideos = locallyApproved;
 
-  if (aiConfig?.enabled && locallyApproved.length > 0) {
+  if (!skipAi && aiConfig?.enabled && locallyApproved.length > 0) {
     const aiRes = await scoreVideosWithAi(locallyApproved, profile, aiConfig);
     aiWarning = aiRes.warning;
     usedAi = aiRes.usedAi;
@@ -325,10 +330,76 @@ export async function curateCandidates(profile, aiConfig, rawCandidates, { fetch
     error: null
   };
 
-  if (diversified.length > 0) {
+  if (diversified.length > 0 && (!aiConfig?.enabled || usedAi || skipAi)) {
     await setCachedFeed(profile.id, feedData);
   }
   return feedData;
+}
+
+/**
+ * Stage 2 background AI refinement on an already-rendered Stage 1 Hybrid feed.
+ */
+export async function refineFeedWithAi(profile, aiConfig, baseFeed) {
+  if (!profile || !aiConfig?.enabled || !baseFeed?.videos?.length) {
+    return baseFeed;
+  }
+
+  const signature = computeProfileSignature(profile, aiConfig);
+  const candidates = baseFeed.videos.map((v) => ({ ...v }));
+  const aiRes = await scoreVideosWithAi(candidates, profile, aiConfig);
+
+  let aiWarning = aiRes.warning;
+  const usedAi = aiRes.usedAi;
+  let filteredOut = baseFeed.filteredOut || 0;
+  let finalVideos = candidates;
+
+  if (usedAi && Object.keys(aiRes.scores).length > 0) {
+    const minAi = typeof aiConfig.minAiScore === 'number' ? aiConfig.minAiScore : 62;
+    const aiFiltered = [];
+    for (const v of candidates) {
+      const aiEntry = aiRes.scores[v.videoId];
+      if (aiEntry) {
+        v.aiScore = aiEntry.score;
+        v.aiReason = aiEntry.reason;
+        v.finalScore = Math.round(aiEntry.score * 0.72 + (v.localScore ?? v.finalScore) * 0.28);
+        if (v.isPinnedChannel || aiEntry.score >= minAi) {
+          aiFiltered.push(v);
+        } else {
+          filteredOut++;
+        }
+      } else {
+        if ((v.localScore ?? v.finalScore) >= 50 || v.isPinnedChannel) {
+          aiFiltered.push(v);
+        } else {
+          filteredOut++;
+        }
+      }
+    }
+    if (aiFiltered.length > 0) {
+      finalVideos = aiFiltered;
+    } else {
+      finalVideos = [...candidates]
+        .sort((a, b) => (b.aiScore ?? b.finalScore) - (a.aiScore ?? a.finalScore))
+        .slice(0, 12);
+      aiWarning = `AI scored all candidates below ${minAi}/100 — showing top ${finalVideos.length} closest matches (lower the AI threshold in Profile Studio if needed).`;
+    }
+  }
+
+  const refined = {
+    ...baseFeed,
+    signature,
+    videos: diversifyVideos(finalVideos),
+    filteredOut,
+    fetchedAt: Date.now(),
+    aiWarning,
+    usedAi,
+    fromCache: false
+  };
+
+  if (refined.videos.length > 0) {
+    await setCachedFeed(profile.id, refined);
+  }
+  return refined;
 }
 
 /**
