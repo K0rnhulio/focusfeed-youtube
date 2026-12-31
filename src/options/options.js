@@ -261,7 +261,9 @@ function updateAiProviderFields() {
 
   document.getElementById('vertex-preset-wrap').style.display = isVertex ? 'flex' : 'none';
   document.getElementById('vertex-auth-wrap').style.display = isVertex ? 'flex' : 'none';
-  document.getElementById('vertex-project-row').style.display = isVertex ? 'grid' : 'none';
+  // Express API Key doesn't require Project ID/Location — only show for Service Account / Bearer Token
+  document.getElementById('vertex-project-row').style.display =
+    isVertex && authMode !== 'api_key' ? 'grid' : 'none';
   document.getElementById('vertex-sa-wrap').style.display =
     isVertex && authMode === 'service_account' ? 'flex' : 'none';
 
@@ -470,6 +472,34 @@ async function init() {
     const val = e.target.value.trim();
     const match = VERTEX_MODEL_PRESETS.some((p) => p.id === val);
     document.getElementById('vertex-model-preset').value = match ? val : 'custom';
+  });
+
+  // Auto-detect Vertex AI Express API keys ("AQ....") so wrong provider/authMode never causes 401
+  document.getElementById('ai-apikey').addEventListener('input', (e) => {
+    const val = e.target.value.trim();
+    if (val.startsWith('AQ.')) {
+      const provEl = document.getElementById('ai-provider');
+      const authEl = document.getElementById('vertex-auth-mode');
+      const modelEl = document.getElementById('ai-model');
+      let changed = false;
+      if (provEl.value !== 'vertex') {
+        provEl.value = 'vertex';
+        changed = true;
+      }
+      if (authEl.value !== 'api_key') {
+        authEl.value = 'api_key';
+        changed = true;
+      }
+      if (!modelEl.value || modelEl.value.startsWith('gpt-') || modelEl.value.startsWith('llama') || modelEl.value.startsWith('gemini-2.5')) {
+        modelEl.value = 'gemini-3-flash-preview';
+        document.getElementById('vertex-model-preset').value = 'gemini-3-flash-preview';
+        changed = true;
+      }
+      if (changed) {
+        updateAiProviderFields();
+        showToast('Detected Vertex AI Express key — switched to Vertex AI API Key mode');
+      }
+    }
   });
 
   // Load GCP Service Account .json file

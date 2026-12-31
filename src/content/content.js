@@ -86,6 +86,40 @@
     });
   }
 
+  function syncHomeChromeGeometry(rootEl = null) {
+    const enabledHome = !!state?.enabled && getPageType() === 'home';
+    const frosted = document.getElementById('frosted-glass');
+    const masthead = document.getElementById('masthead-container');
+    const mastHeight = Math.round(masthead?.getBoundingClientRect().height || 56);
+
+    if (frosted) {
+      if (enabledHome) {
+        frosted.style.setProperty('height', `${mastHeight}px`, 'important');
+        frosted.style.setProperty('max-height', `${mastHeight}px`, 'important');
+        frosted.style.setProperty('min-height', '0px', 'important');
+        frosted.style.setProperty('overflow', 'hidden', 'important');
+      } else {
+        frosted.style.removeProperty('height');
+        frosted.style.removeProperty('max-height');
+        frosted.style.removeProperty('min-height');
+        frosted.style.removeProperty('overflow');
+      }
+    }
+
+    const root = rootEl || document.getElementById('focusfeed-root');
+    if (enabledHome && root && root.parentElement) {
+      // Measure actual fixed top bar bottom vs root's natural top at scrollY=0 so header can NEVER be clipped
+      const fixedBottom = Math.max(
+        masthead?.getBoundingClientRect().bottom || 56,
+        frosted?.getBoundingClientRect().bottom || 0
+      );
+      const rootRect = root.getBoundingClientRect();
+      const naturalTop = rootRect.top + window.scrollY;
+      const overlap = Math.max(0, Math.ceil(fixedBottom - naturalTop));
+      root.style.paddingTop = `${Math.max(20, overlap + 16)}px`;
+    }
+  }
+
   function applyRootAttributes() {
     const html = document.documentElement;
     const page = getPageType();
@@ -103,6 +137,7 @@
     if (profile?.color) {
       html.style.setProperty('--ff-accent', profile.color);
     }
+    syncHomeChromeGeometry();
   }
 
   // Apply zero-flash attributes ASAP before full DOM loads
@@ -954,6 +989,8 @@
     `;
 
     bindHomeEvents(root, filteredVideos);
+    syncHomeChromeGeometry(root);
+    requestAnimationFrame(() => syncHomeChromeGeometry(root));
   }
 
   function bindHomeEvents(root, visibleVideos) {
@@ -1504,6 +1541,12 @@
   window.addEventListener('popstate', () => {
     lastUrl = location.href;
     onRouteOrStateChange(false);
+  });
+
+  window.addEventListener('resize', () => {
+    if (getPageType() === 'home' && state?.enabled) {
+      syncHomeChromeGeometry();
+    }
   });
 
   setInterval(() => {

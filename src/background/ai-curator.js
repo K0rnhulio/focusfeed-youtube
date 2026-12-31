@@ -136,7 +136,7 @@ export function buildVertexEndpoint({ authMode, projectId, location, model }) {
       : `https://${cleanLocation}-aiplatform.googleapis.com`;
 
   // Vertex AI Express Mode (API key on project-less global publisher endpoint)
-  if (authMode === 'api_key' && !cleanProject) {
+  if (authMode === 'api_key' && (!cleanProject || !cleanModel.includes('/'))) {
     const modelName = cleanModel.includes('/') ? cleanModel.split('/').pop() : cleanModel;
     return {
       mode: 'gemini',
@@ -231,36 +231,49 @@ function buildGeminiGenerationConfig(model) {
 }
 
 async function callVertexJson(aiConfig, systemPrompt, userPrompt) {
-  const authMode = aiConfig.vertexAuthMode || 'api_key';
+  const rawKey = (aiConfig.apiKey || '').trim().replace(/^["']|["']$/g, '');
+  let authMode = aiConfig.vertexAuthMode || 'api_key';
+
+  // Auto-correct common 401 mistake: Vertex AI Express API keys ("AQ....") or Google API keys ("AIza...")
+  // MUST be sent via x-goog-api-key, NEVER as "Authorization: Bearer ..." (which always returns HTTP 401).
+  if (authMode === 'bearer_token' && /^(AQ\.|AIza)/i.test(rawKey)) {
+    authMode = 'api_key';
+  }
+  if (authMode === 'service_account' && !(aiConfig.vertexServiceAccountJson || '').trim() && /^(AQ\.|AIza)/i.test(rawKey)) {
+    authMode = 'api_key';
+  }
+
   let projectId = (aiConfig.vertexProjectId || '').trim();
   const location = (aiConfig.vertexLocation || 'global').trim() || 'global';
   const model = (aiConfig.model || 'gemini-3-flash-preview').trim();
 
   const headers = { 'Content-Type': 'application/json' };
+  let queryKeyParam = '';
 
   if (authMode === 'service_account') {
     if (!(aiConfig.vertexServiceAccountJson || '').trim()) {
-      throw new Error('Paste or upload your GCP Service Account JSON key.');
+      throw new Error('Paste or upload your GCP Service Account JSON key (or switch Auth Mode to Vertex AI API Key).');
     }
     const auth = await getServiceAccountAccessToken(aiConfig.vertexServiceAccountJson);
     headers.Authorization = `Bearer ${auth.token}`;
     if (!projectId && auth.projectId) projectId = auth.projectId;
   } else if (authMode === 'bearer_token') {
-    const token = (aiConfig.apiKey || '').trim().replace(/^Bearer\s+/i, '');
+    const token = rawKey.replace(/^Bearer\s+/i, '');
     if (!token) throw new Error('Vertex AI OAuth Bearer token is missing.');
     headers.Authorization = `Bearer ${token}`;
   } else {
     // Vertex AI Express API Key
-    const apiKey = (aiConfig.apiKey || '').trim();
-    if (!apiKey) throw new Error('Vertex AI API key is missing.');
-    headers['x-goog-api-key'] = apiKey;
+    if (!rawKey) throw new Error('Vertex AI API key is missing.');
+    headers['x-goog-api-key'] = rawKey;
+    queryKeyParam = `?key=${encodeURIComponent(rawKey)}`;
   }
 
   const endpoint = buildVertexEndpoint({ authMode, projectId, location, model });
+  const targetUrl = queryKeyParam ? `${endpoint.url}${queryKeyParam}` : endpoint.url;
 
   if (endpoint.mode === 'openai_compat') {
     const res = await fetchWithTimeout(
-      endpoint.url,
+      targetUrl,
       {
         method: 'POST',
         headers,
@@ -288,7 +301,7 @@ async function callVertexJson(aiConfig, systemPrompt, userPrompt) {
 
   // Native Vertex AI Gemini generateContent payload
   const res = await fetchWithTimeout(
-    endpoint.url,
+    targetUrl,
     {
       method: 'POST',
       headers,
@@ -303,6 +316,11 @@ async function callVertexJson(aiConfig, systemPrompt, userPrompt) {
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
+    if (res.status === 401) {
+      throw new Error(
+        `Vertex AI 401 Unauthorized — verify Auth Mode is "Vertex AI API Key (Express / Global)" for AQ. keys, or refresh your OAuth token. Details: ${errText.slice(0, 140)}`
+      );
+    }
     throw new Error(`Vertex AI error (${res.status}): ${errText.slice(0, 220)}`);
   }
 
@@ -323,9 +341,20 @@ async function callVertexJson(aiConfig, systemPrompt, userPrompt) {
 
 async function callLlmJson(aiConfig, systemPrompt, userPrompt) {
   const provider = aiConfig.provider || 'vertex';
+  const rawKey = (aiConfig.apiKey || '').trim().replace(/^["']|["']$/g, '');
 
-  if (provider === 'vertex') {
-    return callVertexJson(aiConfig, systemPrompt, userPrompt);
+  // Vertex AI Express API keys ("AQ....") only work on Vertex AI, never on AI Studio or OpenAI
+  if (provider === 'vertex' || rawKey.startsWith('AQ.')) {
+    return callVertexJson(
+      {
+        ...aiConfig,
+        provider: 'vertex',
+        vertexAuthMode: rawKey.startsWith('AQ.') ? 'api_key' : aiConfig.vertexAuthMode || 'api_key',
+        apiKey: rawKey
+      },
+      systemPrompt,
+      userPrompt
+    );
   }
 
   if (provider === 'gemini') {

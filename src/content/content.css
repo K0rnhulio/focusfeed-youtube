@@ -44,18 +44,26 @@ html[data-ff-enabled="true"][data-ff-page="home"] ytd-browse[page-subtype="home"
   display: none !important;
 }
 
-/* Keep YouTube's home #primary container full-width & pinned cleanly at the top so FocusFeed never gets pushed down */
+/* Keep YouTube's home browse wrapper & #primary full-width and pinned cleanly at the top */
+html[data-ff-enabled="true"][data-ff-page="home"] ytd-browse[page-subtype="home"] ytd-two-column-browse-results-renderer,
 html[data-ff-enabled="true"][data-ff-page="home"] ytd-browse[page-subtype="home"] #primary.ytd-two-column-browse-results-renderer {
+  display: block !important;
   width: 100% !important;
   max-width: none !important;
   margin-top: 0 !important;
   padding-top: 0 !important;
 }
 
-/* Collapse YouTube's sticky frosted-glass backdrop down to masthead-only height (56px) so it never cuts off the FocusFeed header */
+/* Collapse YouTube's sticky frosted-glass backdrop down to masthead-only height (56px) with high specificity */
 html[data-ff-enabled="true"][data-ff-page="home"] #frosted-glass,
-html[data-ff-enabled="true"][data-ff-page="home"] #frosted-glass.with-chipbar {
+html[data-ff-enabled="true"][data-ff-page="home"] ytd-app #frosted-glass,
+html[data-ff-enabled="true"][data-ff-page="home"] ytd-app #frosted-glass.with-chipbar,
+html[data-ff-enabled="true"][data-ff-page="home"] ytd-app #frosted-glass.with-chipbar.ytd-app,
+html[data-ff-enabled="true"][data-ff-page="home"] #frosted-glass.ytd-app {
   height: var(--ytd-masthead-height, 56px) !important;
+  min-height: 0 !important;
+  max-height: var(--ytd-masthead-height, 56px) !important;
+  overflow: hidden !important;
   pointer-events: none !important;
 }
 
